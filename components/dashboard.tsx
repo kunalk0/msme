@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { businessFields, type ApiError, type Business, type Dataset, type Field } from "@/lib/schema";
 import { Button } from "./ui/button";
+import { downloadCsv } from "@/lib/csv";
 
 type Section = "overview" | "explore" | "industries" | "states" | "settings";
 type Result = { data?: Dataset; error?: ApiError; loading: boolean };
@@ -159,17 +160,8 @@ function BusinessProfile({ record, close }: { record: Business; close: () => voi
 }
 
 function exportCsv(records: Business[], fields: Field[]) {
-  const cell = (value: string) => {
-    const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
-    return '"' + safe.replaceAll('"', '""') + '"';
-  };
-  const rows = [fields.map((field) => cell(businessFields[field].label)), ...records.map((record) => fields.map((field) => cell(record[field] ?? "")))];
-  const url = URL.createObjectURL(new Blob(["\uFEFF", rows.map((row) => row.join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = "msme-explorer-page.csv";
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadCsv("msme-explorer-page.csv", fields.map((field) => businessFields[field].label),
+    records.map((record) => fields.map((field) => record[field] ?? "")));
 }
 
 const emptyRecords: Business[] = [];

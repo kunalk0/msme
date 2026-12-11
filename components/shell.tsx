@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Building2, ChevronsLeft, Database, Factory, LayoutGrid, MapPin, Menu, Moon, Search, Settings, Sun, X } from "lucide-react";
+import { ArrowUpRight, Building2, ChevronsLeft, Database, Factory, FileSpreadsheet, LayoutGrid, MapPin, Menu, Moon, Search, Settings, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -11,6 +11,7 @@ const nav = [
   { href: "/explore", label: "Explore MSMEs", icon: Search },
   { href: "/industries", label: "Industries", icon: Factory },
   { href: "/states", label: "States", icon: MapPin },
+  { href: "/local-data", label: "Local data", icon: FileSpreadsheet },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

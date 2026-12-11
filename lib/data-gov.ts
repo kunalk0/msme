@@ -1,3 +1,4 @@
+import { activityText, normalizeField } from "./record-fields";
 import { businessFields, type Business, type Dataset, type Field } from "./schema";
 
 class UpstreamError extends Error {
@@ -64,32 +65,10 @@ function object(value: unknown): JsonObject | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : null;
 }
 
-function normalizeField(id: string) {
-  return id.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-}
-
 function count(value: unknown): number | null {
   if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
-}
-
-function activityText(value: unknown): string {
-  let entries = value;
-  if (typeof value === "string") {
-    if (!value.trimStart().startsWith("[")) return value;
-    try {
-      entries = JSON.parse(value);
-    } catch {
-      return value;
-    }
-  }
-  if (!Array.isArray(entries)) return "";
-  const descriptions = entries.flatMap((entry) => {
-    const description = typeof entry === "string" ? entry : object(entry)?.Description;
-    return typeof description === "string" && description.trim() ? [description.trim()] : [];
-  });
-  return [...new Set(descriptions)].join("\n");
 }
 
 export function normalize(payload: unknown, verified: string[] = [], secret = ""): Dataset & { mapping: Partial<Record<Field, string>> } {

@@ -33,6 +33,12 @@ The build works without credentials. The API routes read credentials at runtime.
 - `GET /api/msme` accepts `offset`, `limit`, `refresh`, and an optional `field` and `value` pair. `GET /api/health` returns connection and dataset metadata. Both routes return sanitized errors and avoid exposing upstream credentials.
 - The app uses a bounded, short-lived cache per server instance and combines concurrent identical requests. Serverless instances may each make their own upstream request.
 
+## Import a local file
+
+Open **Local data** and choose a CSV, TSV, Excel (.xlsx), or JSON file. Use the first nonempty row for column headers in spreadsheets and delimited files. Excel imports the first sheet. JSON accepts an array of objects or a Data.gov.in-style object with a `records` array. The limit is 20 MB, 100,000 data rows, and 160 columns.
+
+Search any column and filter by State, District, City, or Business activity when a recognized field is present. Counts and CSV export use all matching rows in the file. The browser keeps the import in memory for the current page. The file contents are never sent to the server.
+
 ## Checks
 
 ```sh
