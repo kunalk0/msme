@@ -26,6 +26,27 @@ test("normalizes only supported public directory fields and preserves the report
   assert.ok(result.columns.includes("date"));
 });
 
+test("recognizes the published UDYAM directory fields", () => {
+  const fields = ["LG_ST_Code", "State", "LG_DT_Code", "District", "Pincode", "RegistrationDate", "EnterpriseName", "CommunicationAddress", "Activities"];
+  const result = normalize({
+    title: "List of MSME Registered Units under UDYAM",
+    total: "46881155",
+    field: fields.map((id) => ({ id })),
+    records: [{
+      EnterpriseName: "Fixture enterprise", CommunicationAddress: "Fixture business address",
+      Activities: "Manufacturing", State: "Kerala", District: "Fixture district",
+      Pincode: 123456, RegistrationDate: "2026-01-01", LG_ST_Code: 32, LG_DT_Code: 100,
+    }],
+  });
+  assert.equal(result.kind, "directory");
+  assert.equal(result.total, 46881155);
+  assert.deepEqual(result.columns, ["enterprise", "activity", "state", "district", "address", "pin", "date"]);
+  assert.deepEqual(result.records, [{
+    enterprise: "Fixture enterprise", activity: "Manufacturing", state: "Kerala",
+    district: "Fixture district", address: "Fixture business address", pin: "123456", date: "2026-01-01",
+  }]);
+});
+
 test("recognizes aggregate resources and keeps missing totals unknown", () => {
   const result = normalize({ records: [{ state: "Kerala", micro_enterprises: 10 }], count: 1 });
   assert.equal(result.kind, "summary");

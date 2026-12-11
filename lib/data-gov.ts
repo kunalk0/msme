@@ -59,7 +59,7 @@ function object(value: unknown): JsonObject | null {
 }
 
 function normalizeField(id: string) {
-  return id.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  return id.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }
 
 function count(value: unknown): number | null {
