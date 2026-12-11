@@ -7,7 +7,8 @@ import { useState } from "react";
 import { Button } from "./ui/button";
 
 const nav = [
-  { href: "/", label: "Overview", icon: LayoutGrid },
+  { href: "/saved-data", label: "Saved data", icon: LayoutGrid },
+  { href: "/live", label: "Live API", icon: Database },
   { href: "/explore", label: "Explore MSMEs", icon: Search },
   { href: "/industries", label: "Industries", icon: Factory },
   { href: "/states", label: "States", icon: MapPin },
@@ -31,14 +32,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <a className="skip-link" href="#main-content">Skip to content</a>
     {mobile && <button className="mobile-overlay" aria-label="Close navigation" onClick={() => setMobile(false)} />}
     <aside className={mobile ? "sidebar mobile-open" : "sidebar"}>
-      <Link className="brand" href="/" onClick={() => setMobile(false)}>
+      <Link className="brand" href="/" prefetch={false} onNavigate={(event) => { event.preventDefault(); window.location.assign(new URL("/", window.location.origin)); }} onClick={() => setMobile(false)}>
         <span className="brand-mark"><Building2 size={21} strokeWidth={2.2} /></span>
         <span className="brand-text">MSME <strong>Explorer</strong></span>
       </Link>
       <nav aria-label="Main navigation">
 
         {nav.map(({ href, label, icon: Icon }) =>
-          <Link key={href} href={href} title={label} aria-current={pathname === href ? "page" : undefined} onClick={() => setMobile(false)}>
+          <Link key={href} href={href} prefetch={href === "/saved-data" ? false : undefined}
+            onNavigate={href === "/saved-data" ? (event) => { event.preventDefault(); window.location.assign(new URL(href, window.location.origin)); } : undefined} title={label} aria-current={pathname === href ? "page" : undefined} onClick={() => setMobile(false)}>
             <Icon size={18} /><span>{label}</span>
           </Link>)}
       </nav>

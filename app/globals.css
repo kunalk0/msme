@@ -277,3 +277,5 @@ body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
 .local-stats dd { font-size: 21px; font-weight: 750; margin: 3px 0 0; }
 .local-results td { white-space: pre-line; }
 .local-count-note { padding: 0 19px 12px; }
+.saved-results .filter-bar > label { width: min(100%, 44rem); min-width: 0; }
+.saved-results .filter-bar select { width: 100%; }

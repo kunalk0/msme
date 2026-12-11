@@ -1,0 +1,83 @@
+import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
+import { activityText } from "./record-fields";
+
+type Part = { path: string; rows: number; sha256: string };
+type Index = { rows: number; parts: Part[] };
+type Catalog = {
+  name: string; source: string; state: string; district: string; columns: string[];
+  total: number; coverage: Record<string, number>; parts: Part[];
+  activities: Record<string, Index & { description: string }>;
+};
+
+const repository = "kunalk0/msme-private-data";
+const revision = "12d9e0130aca7f4cc505a998c7d82e3bcc36a864";
+const pageSize = 25;
+let catalogRequest: Promise<Catalog> | undefined;
+
+export class SavedDataError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+async function asset(path: string) {
+  const token = process.env.MSME_SAVED_GITHUB_TOKEN?.trim();
+  if (!token) throw new SavedDataError("The owner must configure the private snapshot connection.", 503);
+  const url = new URL(`https://api.github.com/repos/${repository}/contents/nashik-snapshot/${path}`);
+  url.searchParams.set("ref", revision);
+  const response = await fetch(url, {
+    headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" },
+    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new SavedDataError("The private snapshot could not be fetched from GitHub.", 502);
+  const file = await response.json() as { encoding?: string; content?: string; size?: number };
+  if (file.encoding !== "base64" || typeof file.content !== "string" || typeof file.size !== "number" || file.size > 1_000_000) {
+    throw new SavedDataError("The private snapshot file has an unexpected format.", 502);
+  }
+  const buffer = Buffer.from(file.content, "base64");
+  if (buffer.length !== file.size) throw new SavedDataError("The private snapshot file was incomplete.", 502);
+  return buffer;
+}
+
+async function catalog() {
+  catalogRequest ??= asset("catalog.json").then((buffer) => JSON.parse(buffer.toString()) as Catalog).catch((error) => {
+    catalogRequest = undefined;
+    throw error;
+  });
+  return catalogRequest;
+}
+
+export async function readSavedCatalog() {
+  const data = await catalog();
+  return {
+    name: data.name, source: data.source, state: data.state, district: data.district,
+    total: data.total, pageSize, activityCoverage: data.coverage,
+    activities: Object.entries(data.activities).map(([code, entry]) => ({ code, description: entry.description, rows: entry.rows })),
+  };
+}
+
+export async function readSavedPage(page: number, code: string) {
+  const data = await catalog();
+  const index = code ? data.activities[code] : { rows: data.total, parts: data.parts };
+  if (!index) throw new SavedDataError("That activity is unavailable in the snapshot.", 404);
+  const offset = (page - 1) * pageSize;
+  if (offset >= index.rows) throw new SavedDataError("That page is outside the snapshot.", 404);
+  const part = index.parts[Math.floor(offset / 1000)];
+  if (!part || !/^(?:rows|nic-\d{5})-\d{4,}\.json\.gz$/.test(part.path)) {
+    throw new SavedDataError("The snapshot index is incomplete.", 502);
+  }
+  const buffer = await asset(part.path);
+  if (createHash("sha256").update(buffer).digest("hex") !== part.sha256) {
+    throw new SavedDataError("The snapshot chunk failed its checksum.", 502);
+  }
+  const rows = JSON.parse(gunzipSync(buffer, { maxOutputLength: 16 * 1024 * 1024 }).toString()) as string[][];
+  if (rows.length !== part.rows) throw new SavedDataError("The snapshot chunk row count did not match its catalog.", 502);
+  const start = offset % 1000;
+  const columns = ["EnterpriseName", "Activities", "Pincode", "RegistrationDate", "CommunicationAddress"];
+  const indices = columns.map((column) => data.columns.indexOf(column));
+  return {
+    total: index.rows, page, pageSize, columns,
+    rows: rows.slice(start, start + pageSize).map((row) => indices.map((index, position) =>
+      position === 1 ? activityText(row[index]) : position === 2 ? (row[index] ?? "").replace(/^(\d{6})\.0+$/, "$1") : row[index] ?? ""
+    )),
+  };
+}

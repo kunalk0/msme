@@ -33,6 +33,17 @@ The build works without credentials. The API routes read credentials at runtime.
 - `GET /api/msme` accepts `offset`, `limit`, `refresh`, and an optional `field` and `value` pair. `GET /api/health` returns connection and dataset metadata. Both routes return sanitized errors and avoid exposing upstream credentials.
 - The app uses a bounded, short-lived cache per server instance and combines concurrent identical requests. Serverless instances may each make their own upstream request.
 
+## Private Saved data
+
+Saved data is the default once configured. Live API remains available at `/live` and runs independently. The private Nashik snapshot is pinned to a commit in the separate `kunalk0/msme-private-data` repository. Its contents are fetched server-side on demand and never included in the website bundle.
+
+Set these **Production** environment variables in Vercel and redeploy:
+
+- `MSME_SAVED_GITHUB_TOKEN`: a fine-grained GitHub token restricted to `kunalk0/msme-private-data` with **Contents: Read-only**.
+- `MSME_SAVED_PASSWORD`: a unique password at least 20 characters long. Sign in with username `owner` and this password. Keep both values in Vercel and use HTTPS.
+
+Inspect the snapshot locally with `python3 scripts/build-saved-snapshot.py SOURCE.csv NEW_OUTPUT_DIRECTORY`. The builder preserves source rows and counts each row once per NIC code. A refreshed snapshot needs a separate reviewed data commit and an updated pinned revision in `lib/saved-data.ts`. Counts are source row counts, since the Nashik CSV has no stable enterprise ID.
+
 ## Import a local file
 
 Open **Local data** and choose a CSV, TSV, Excel (.xlsx), or JSON file. Use the first nonempty row for column headers in spreadsheets and delimited files. Excel imports the first sheet. JSON accepts an array of objects or a Data.gov.in-style object with a `records` array. The limit is 20 MB, 100,000 data rows, and 160 columns.
