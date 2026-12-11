@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowDown, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BarChart3, Building, Building2, ChevronLeft, ChevronRight, CircleAlert, Database, Download, Factory, Layers3, MapPin, RefreshCw, Search, Settings, Store, X } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BarChart3, Building2, ChevronLeft, ChevronRight, CircleAlert, Database, Download, Factory, MapPin, RefreshCw, SlidersHorizontal, Search, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
@@ -12,8 +12,7 @@ type Result = { data?: Dataset; error?: ApiError; loading: boolean };
 const numberFormat = new Intl.NumberFormat("en-IN");
 const filters = ["state", "district", "industry", "classification"] as const;
 const descriptions = {
-  overview: ["Explore India’s MSME landscape", "Discover registered enterprises through official Government of India data."],
-  explore: ["Explore MSMEs", "Search and browse registered businesses in the connected government dataset."],
+  explore: ["Explore MSMEs", "Browse India’s registered enterprises by name, location and activity."],
   industries: ["Industries", "Explore how enterprises are distributed across industries."],
   states: ["States", "Explore the geographic distribution of registered enterprises."],
   settings: ["Settings", "Manage your connection to the Government of India open data platform."],
@@ -65,36 +64,46 @@ function Empty({ title, detail, icon: Icon = Database }: { title: string; detail
   return <div className="empty"><span><Icon size={22} /></span><strong>{title}</strong><p>{detail}</p></div>;
 }
 
-function Breakdown({ state, standalone = false }: { state: boolean; standalone?: boolean }) {
-  const Icon = state ? MapPin : BarChart3;
-  return <article className="panel">
-    <div className="panel-heading"><div>
-      <h2>{state ? "State distribution" : "Industry distribution"}</h2>
-      <p>{state ? "Registered enterprises by state and union territory" : "Registered enterprises by industry"}</p>
-    </div>{!standalone && <Link className="panel-link" href={state ? "/states" : "/industries"} aria-label={state ? "View states" : "View industries"}><ArrowUpRight size={18} /></Link>}</div>
-    <Empty icon={Icon} title="Data unavailable" detail="A verified dataset-wide breakdown is required." />
-  </article>;
-}
-
 const metrics = [
-  ["Total accessible records", Database], ["Micro enterprises", Store], ["Small enterprises", Building],
-  ["Medium enterprises", Building2], ["Manufacturing", Factory], ["Services", Activity], ["Trading", Layers3],
+  "Micro enterprises", "Small enterprises", "Medium enterprises", "Manufacturing", "Services", "Trading",
 ] as const;
+
+const destinations = [
+  { href: "/explore", title: "Business directory", detail: "Find enterprises and open their public profiles.", icon: Building2 },
+  { href: "/states", title: "States and territories", detail: "See where enterprises in the current sample are registered.", icon: MapPin },
+  { href: "/industries", title: "Business activities", detail: "See what enterprises in the current sample do.", icon: Factory },
+];
 
 function Overview() {
   const { data, error, loading } = useDataset("/api/health", 0);
   return <>
+    <section className="landing">
+      <div className="landing-copy">
+        <h1>Discover India’s<br className="hero-break" /> small businesses.</h1>
+        <p>Look up registered enterprises, explore their activities, and find where they operate.</p>
+        <Button asChild variant="primary"><Link href="/explore"><Search size={17} /> Explore directory <ArrowRight size={17} /></Link></Button>
+      </div>
+      <div className="landing-data">
+        <Database size={22} />
+        <div>
+          <span>Records reported by Data.gov.in</span>
+          {loading ? <div className="skeleton" aria-label="Loading record count" /> : <strong>{formatCount(data?.total)}</strong>}
+          {data?.title && <p>{data.title}</p>}
+        </div>
+      </div>
+    </section>
     {error && <ConnectionNotice error={error} />}
     {data?.kind === "summary" && <div className="notice">The connected dataset reports summary rows. Enterprise-level records are unavailable.</div>}
-    <div className="section-heading"><h2>Dataset overview</h2><span>Data.gov.in</span></div>
-    <div className="metric-grid">
-      {metrics.map(([label, Icon], index) => <article className={index === 0 ? "metric metric-featured" : "metric"} key={label}>
-        <div className="metric-top"><span>{label}</span><Icon size={17} /></div>
-        {loading ? <div className="skeleton metric-skeleton" /> : <strong>{index === 0 ? formatCount(data?.total) : "Data unavailable"}</strong>}
-      </article>)}
-    </div>
-    <div className="breakdown-grid"><Breakdown state={false} /><Breakdown state /></div>
-    <footer className="source-footer"><Database size={14} /> Source: <a href="https://www.data.gov.in/" target="_blank" rel="noreferrer">Open Government Data Platform India <ArrowUpRight size={13} /></a></footer>
+    <section className="destination-grid" aria-label="Explore the data">
+      {destinations.map(({ href, title, detail, icon: Icon }) => <Link key={href} href={href} className="destination">
+        <span className="destination-icon"><Icon size={21} /></span><ArrowUpRight size={18} className="destination-arrow" />
+        <div><h2>{title}</h2><p>{detail}</p></div>
+      </Link>)}
+    </section>
+    <details className="panel dataset-metrics">
+      <summary>Enterprise counts by size and activity</summary>
+      <dl>{metrics.map((label) => <div key={label}><dt>{label}</dt><dd>Data unavailable</dd></div>)}</dl>
+    </details>
   </>;
 }
 
@@ -219,15 +228,22 @@ function Directory() {
           <label>Filter value<input required maxLength={150} value={serverValue} onChange={(event) => setServerValue(event.target.value)} /></label>
           <Button type="submit" disabled={!serverField || !serverValue.trim()}>Apply filter</Button>
         </form>}
-        <div className="filter-bar">
-          {fields.includes("enterprise") && <label>Enterprise name <input placeholder="Search this page" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
+        <div className="directory-controls">
+          <div className="filter-title"><SlidersHorizontal size={15} /> Filter this page</div>
+          <div className="filter-bar page-filters">
+          {fields.includes("enterprise") && <label className="name-filter">Enterprise name <span><Search size={16} /><input placeholder="Search this page" value={search} onChange={(event) => setSearch(event.target.value)} /></span></label>}
           {filters.filter((field) => fields.includes(field)).map((field) => <label key={field}>{businessFields[field].label}
             <select value={localFilters[field] ?? ""} onChange={(event) => setLocalFilters({ ...localFilters, [field]: event.target.value })}>
               <option value="">All on this page</option>
               {[...new Set(records.map((record) => record[field]).filter(Boolean))].sort().map((value) => <option key={value}>{value}</option>)}
             </select>
           </label>)}
-          <p>These filters and column sorting apply to the current page.</p>
+          {(search || Object.values(localFilters).some(Boolean)) && <Button onClick={clearPageFilters}>Clear page filters</Button>}
+          </div>
+          <div className="results-caption">
+            <p aria-live="polite">{numberFormat.format(matched.length)} of {numberFormat.format(records.length)} records shown on this page</p>
+            <p>Column sorting applies to this page.</p>
+          </div>
         </div>
       </>}
       {serverFilter && <div className="filter-bar"><span>{businessFields[serverFilter.field as Field].label}: {serverFilter.value}</span>
@@ -237,7 +253,7 @@ function Directory() {
         : data?.kind === "summary" ? <Empty title="Summary dataset connected" detail="This resource supplies aggregate data. Select an enterprise-level resource to browse individual businesses." />
         : !isDirectory ? <Empty title="No enterprise records available" detail={error ? "The directory will populate when the dataset is connected." : "This resource does not expose identifiable enterprise records."} />
         : !matched.length ? <Empty icon={Search} title="No matching enterprises" detail="Try changing your filters or going back a page." />
-        : <div className="table-scroll"><table>
+        : <div className="table-scroll" role="region" aria-label="Enterprise results" tabIndex={0}><table>
           <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => {
             const order = header.column.getIsSorted();
             const Icon = order === "asc" ? ArrowUp : order === "desc" ? ArrowDown : ArrowDownUp;
@@ -262,43 +278,40 @@ function Directory() {
 }
 
 function SampleBreakdown({ state }: { state: boolean }) {
-  const field = state ? "state" : "industry";
   const { data, loading, error } = useDataset("/api/msme", 0);
   const counts = new Map<string, number>();
   for (const record of data?.records ?? []) {
-    const value = record[field];
-    if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    const values = state ? [record.state] : record.industry ? [record.industry] : record.activity?.split("\n") ?? [];
+    for (const value of new Set(values)) {
+      if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
   }
   const entries = [...counts].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
   const highest = entries[0]?.[1] ?? 1;
+  const Icon = state ? MapPin : BarChart3;
   return <>
     {error && <ConnectionNotice error={error} />}
-    <Breakdown state={state} standalone />
-    {(loading || entries.length > 0) && <article className="panel sample-panel">
+    <article className="panel sample-panel">
       <div className="panel-heading"><div>
-        <h2>{state ? "States in the first page" : "Industries in the first page"}</h2>
-        <p>Counts for fetched business records with a reported {field}. The full dataset may differ.</p>
-      </div></div>
+        <h2>{state ? "States in the first page" : "Activities and industries in the first page"}</h2>
+        <p>Dataset-wide totals are unavailable. {data ? `This view uses the first ${data.fetched} records.` : "This view uses the first page of records."}</p>
+      </div><span className="destination-icon"><Icon size={20} /></span></div>
       {loading ? <div className="table-skeleton" aria-label="Loading records"><div className="skeleton" /></div>
-        : <ul className="sample-bars">{entries.map(([name, value]) => <li key={name}>
-          <span>{name}</span><div aria-hidden="true"><i style={{ width: (value / highest) * 100 + "%" }} /></div><strong>{value}</strong>
-        </li>)}</ul>}
-    </article>}
+        : entries.length ? <ul className="sample-bars">{entries.map(([name, value]) => <li key={name}>
+          <span>{name}</span><div aria-hidden="true"><i style={{ width: (value / highest) * 100 + "%" }} /></div><strong aria-label={`${value} enterprises`}>{value}</strong>
+        </li>)}</ul> : <Empty icon={Icon} title="Data unavailable" detail="The first page does not contain records with this field." />}
+    </article>
   </>;
 }
 
 export function Dashboard({ section }: { section: Section }) {
+  if (section === "overview") return <Overview />;
   const [title, subtitle] = descriptions[section];
   return <>
-    <div className={section === "overview" ? "page-heading overview-heading" : "page-heading"}>
-      <div>
-        {section === "overview" && <div className="heading-tag"><span /> INDIA’S ENTERPRISE DIRECTORY</div>}
-        <h1>{title}</h1><p>{subtitle}</p>
-      </div>
-      {section === "overview" && <Button asChild variant="primary"><Link href="/explore">Explore directory <ArrowRight size={17} /></Link></Button>}
+    <div className="page-heading">
+      <div><h1>{title}</h1><p>{subtitle}</p></div>
       {(section === "industries" || section === "states") && <Button asChild><Link href="/explore"><ArrowLeft size={16} /> Business directory</Link></Button>}
     </div>
-    {section === "overview" && <Overview />}
     {section === "explore" && <Directory />}
     {section === "settings" && <ApiSettings />}
     {(section === "industries" || section === "states") && <SampleBreakdown state={section === "states"} />}
