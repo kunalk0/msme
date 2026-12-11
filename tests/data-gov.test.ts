@@ -62,6 +62,11 @@ test("keeps credentials server-side and only forwards verified field filters", a
     if (url.searchParams.get("offset") === "100") return new Response("fixture-api-credential", { status: 403 });
     if (url.searchParams.get("offset") === "101") return new Response("<html>Upstream response</html>");
     if (url.searchParams.get("offset") === "102") return new Response(null, { status: 302 });
+    if (url.searchParams.get("offset") === "103") {
+      throw new TypeError("contains fixture-api-credential", {
+        cause: new AggregateError([Object.assign(new Error("hidden detail"), { code: "ECONNRESET" })]),
+      });
+    }
     if (url.searchParams.get("offset") === "200") return new Response(null, { status: 429 });
     if (url.searchParams.has("filters[state_name]")) {
       assert.equal(url.searchParams.get("filters[state_name]"), "Kerala");
@@ -87,7 +92,12 @@ test("keeps credentials server-side and only forwards verified field filters", a
   }
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=101"))), { code: "bad_response" });
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=102"))), { code: "upstream_redirect" });
+  await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=103"))), asyncError => {
+    assert.ok(asyncError instanceof Error);
+    assert.equal("connectionCode" in asyncError && asyncError.connectionCode, "ECONNRESET");
+    return true;
+  });
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=200"))), { code: "rate_limited" });
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=300"))), { code: "rate_limited" });
-  assert.equal(fetchMock.mock.callCount(), 6);
+  assert.equal(fetchMock.mock.callCount(), 7);
 });

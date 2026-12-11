@@ -7,6 +7,6 @@ export async function GET(request: Request) {
     const dataset = await readDataset(query);
     return Response.json({ ...dataset, records: [] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return apiError(error);
+    return apiError(error, true);
   }
 }

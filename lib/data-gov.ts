@@ -1,9 +1,31 @@
 import { businessFields, type Business, type Dataset, type Field } from "./schema";
 
 class UpstreamError extends Error {
-  constructor(public code: string, message: string, public status: number) {
+  constructor(public code: string, message: string, public status: number, public connectionCode?: string) {
     super(message);
   }
+}
+
+const connectionCodes = new Set([
+  "EAI_AGAIN", "ENOTFOUND", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT",
+  "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET",
+  "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "CERT_HAS_EXPIRED",
+  "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "ERR_TLS_CERT_ALTNAME_INVALID", "EPROTO",
+]);
+
+function connectionCode(error: unknown): string {
+  const details = object(error);
+  const code = details?.code;
+  if (typeof code === "string" && connectionCodes.has(code)) return code;
+  const cause = object(details?.cause);
+  const attempts = cause instanceof AggregateError ? cause.errors : [cause];
+  for (const attempt of attempts) {
+    const attemptCode = object(attempt)?.code;
+    if (typeof attemptCode === "string" && connectionCodes.has(attemptCode)) return attemptCode;
+  }
+  return "UNKNOWN";
 }
 
 type Query = { offset: number; limit: number; refresh: boolean; filter?: { field: Field; value: string } };
@@ -156,10 +178,9 @@ async function fetchPage({ base, key, verified }: ReturnType<typeof configuratio
     } catch (error) {
       if (error instanceof UpstreamError) throw error;
       if (signal.aborted) throw new UpstreamError("timeout", "Data.gov.in took too long to respond. Try again shortly.", 504);
-      const causeCode = object(error instanceof Error ? error.cause : null)?.code;
-      const code = typeof causeCode === "string" && /^[A-Z][A-Z0-9_]{1,49}$/.test(causeCode) ? causeCode : "UNKNOWN";
+      const code = connectionCode(error);
       console.warn("Data.gov.in request failed", { code });
-      throw new UpstreamError("upstream_connection_failed", "The deployment could not complete the connection to Data.gov.in. Check the Vercel runtime logs for a connection error code.", 502);
+      throw new UpstreamError("upstream_connection_failed", "The deployment could not complete the connection to Data.gov.in.", 502, code);
     }
     cache.delete(cacheKey);
     if (cache.size >= 80) cache.delete(cache.keys().next().value!);
@@ -196,7 +217,11 @@ export async function readDataset(query: Query): Promise<Dataset> {
   };
 }
 
-export function apiError(error: unknown) {
+export function apiError(error: unknown, includeConnectionCode = false) {
   const known = error instanceof UpstreamError ? error : new UpstreamError("unexpected", "The request could not be completed.", 500);
-  return Response.json({ code: known.code, error: known.message }, { status: known.status, headers: { "Cache-Control": "no-store" } });
+  return Response.json({
+    code: known.code,
+    error: known.message,
+    connectionCode: includeConnectionCode ? known.connectionCode : undefined,
+  }, { status: known.status, headers: { "Cache-Control": "no-store" } });
 }
