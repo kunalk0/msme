@@ -2,6 +2,7 @@
 
 import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BarChart3, Building2, ChevronLeft, ChevronRight, CircleAlert, Database, Download, Factory, MapPin, RefreshCw, SlidersHorizontal, Search, Settings, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
 import { businessFields, type ApiError, type Business, type Dataset, type Field } from "@/lib/schema";
@@ -168,7 +169,50 @@ function exportCsv(records: Business[], fields: Field[]) {
 const emptyRecords: Business[] = [];
 const emptyFields: Field[] = [];
 
-function Directory() {
+const stateNames = [
+  "ANDAMAN AND NICOBAR ISLANDS", "ANDHRA PRADESH", "ARUNACHAL PRADESH", "ASSAM", "BIHAR", "CHANDIGARH",
+  "CHHATTISGARH", "DADRA AND NAGAR HAVELI AND DAMAN AND DIU", "DELHI", "GOA", "GUJARAT", "HARYANA",
+  "HIMACHAL PRADESH", "JAMMU AND KASHMIR", "JHARKHAND", "KARNATAKA", "KERALA", "LADAKH", "LAKSHADWEEP",
+  "MADHYA PRADESH", "MAHARASHTRA", "MANIPUR", "MEGHALAYA", "MIZORAM", "NAGALAND", "ODISHA", "PUDUCHERRY",
+  "PUNJAB", "RAJASTHAN", "SIKKIM", "TAMIL NADU", "TELANGANA", "TRIPURA", "UTTAR PRADESH", "UTTARAKHAND", "WEST BENGAL",
+];
+
+function LocationFilters({ state, district, records }: { state: string; district: string; records: Business[] }) {
+  const router = useRouter();
+  const [draftState, setDraftState] = useState(state);
+  const [draftDistrict, setDraftDistrict] = useState(district);
+  const stateList = useId();
+  const districtList = useId();
+  const states = [...new Set([...stateNames, ...records.flatMap((record) => record.state ? [record.state.toUpperCase()] : [])])].sort();
+  const districts = [...new Set(records.flatMap((record) =>
+    record.state?.toUpperCase() === draftState.trim().toUpperCase() && record.district ? [record.district.toUpperCase()] : []
+  ))].sort();
+
+  return <form className="filter-bar" onSubmit={(event) => {
+    event.preventDefault();
+    const next = new URLSearchParams();
+    if (draftState.trim()) next.set("state", draftState.trim().toUpperCase());
+    if (draftState.trim() && draftDistrict.trim()) next.set("district", draftDistrict.trim().toUpperCase());
+    router.push(next.size ? "/explore?" + next.toString() : "/explore");
+  }}>
+    <label>State across dataset
+      <input list={stateList} maxLength={150} value={draftState} placeholder="Select or enter state" onChange={(event) => {
+        setDraftState(event.target.value);
+        setDraftDistrict("");
+      }} />
+      <datalist id={stateList}>{states.map((value) => <option key={value} value={value} />)}</datalist>
+    </label>
+    <label>District across dataset
+      <input list={districtList} maxLength={150} value={draftDistrict} disabled={!draftState.trim()} placeholder="Select or enter district" onChange={(event) => setDraftDistrict(event.target.value)} />
+      <datalist id={districtList}>{districts.map((value) => <option key={value} value={value} />)}</datalist>
+    </label>
+    <Button type="submit">Apply location</Button>
+    {state && <Button asChild><Link href="/explore">Clear location</Link></Button>}
+    <p>District suggestions come from loaded records in the selected state. You can also enter an exact district name.</p>
+  </form>;
+}
+
+function Directory({ state, district }: { state: string; district: string }) {
   const [size, setSize] = useState(25);
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState<{ endpoint: string; request: number }>();
@@ -180,7 +224,10 @@ function Directory() {
   const [serverValue, setServerValue] = useState("");
   const [serverFilter, setServerFilter] = useState<{ field: string; value: string }>();
   const query = new URLSearchParams({ offset: String(page * size), limit: String(size) });
-  if (serverFilter) {
+  if (state) {
+    query.set("state", state);
+    if (district) query.set("district", district);
+  } else if (serverFilter) {
     query.set("field", serverFilter.field);
     query.set("value", serverFilter.value);
   }
@@ -208,6 +255,8 @@ function Directory() {
   const table = useReactTable({ data: matched, columns, state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel() });
   const hasNext = data?.total == null ? data?.fetched === size : (page + 1) * size < data.total;
   const isDirectory = data?.kind === "directory";
+  const hasLocation = Boolean(data?.filters.includes("state") && data.filters.includes("district"));
+  const exactFilters = data?.filters.filter((field) => !hasLocation || (field !== "state" && field !== "district")) ?? [];
   const clearPageFilters = () => { setSearch(""); setLocalFilters({}); };
   function changeLocalFilter(field: Field, value: string) {
     setLocalFilters((previous) => {
@@ -239,14 +288,16 @@ function Directory() {
           <Button disabled={!records.length} onClick={() => exportCsv(records, fields)}><Download size={16} /> Export page</Button>
         </div>
       </div>
+      {hasLocation && <LocationFilters state={state} district={district} records={records} />}
+      {state && !hasLocation && !loading && <div className="filter-bar"><Button asChild><Link href="/explore">Clear location</Link></Button></div>}
       {isDirectory && <>
-        {!!data.filters.length && <form className="filter-bar" onSubmit={(event) => {
+        {!state && !!exactFilters.length && <form className="filter-bar" onSubmit={(event) => {
           event.preventDefault();
           setServerFilter({ field: serverField, value: serverValue.trim() });
           changePage(0);
         }}>
           <label>Dataset-wide exact match<select required value={serverField} onChange={(event) => setServerField(event.target.value)}>
-            <option value="">Select field</option>{data.filters.map((field) => <option key={field} value={field}>{businessFields[field].label}</option>)}
+            <option value="">Select field</option>{exactFilters.map((field) => <option key={field} value={field}>{businessFields[field].label}</option>)}
           </select></label>
           <label>Filter value<input required maxLength={150} value={serverValue} onChange={(event) => setServerValue(event.target.value)} /></label>
           <Button type="submit" disabled={!serverField || !serverValue.trim()}>Apply filter</Button>
@@ -255,7 +306,7 @@ function Directory() {
           <div className="filter-title"><SlidersHorizontal size={15} /> Filter this page</div>
           <div className="filter-bar page-filters">
           {fields.includes("enterprise") && <label className="name-filter">Enterprise name <span><Search size={16} /><input placeholder="Search this page" value={search} onChange={(event) => setSearch(event.target.value)} /></span></label>}
-          {filters.filter((field) => fields.includes(field)).map((field) => <label key={field}>{businessFields[field].label}
+          {filters.filter((field) => fields.includes(field) && (!hasLocation || (field !== "state" && field !== "district"))).map((field) => <label key={field}>{businessFields[field].label}
             <select value={localFilters[field] ?? ""} onChange={(event) => changeLocalFilter(field, event.target.value)}>
               <option value="">All on this page</option>
               {filterOptions(field).map((value) => <option key={value}>{value}</option>)}
@@ -327,6 +378,13 @@ function SampleBreakdown({ state }: { state: boolean }) {
   </>;
 }
 
+function DirectoryRoute() {
+  const params = useSearchParams();
+  const state = params.get("state") ?? "";
+  const district = state ? params.get("district") ?? "" : "";
+  return <Directory key={JSON.stringify([state, district])} state={state} district={district} />;
+}
+
 export function Dashboard({ section }: { section: Section }) {
   if (section === "overview") return <Overview />;
   const [title, subtitle] = descriptions[section];
@@ -335,7 +393,7 @@ export function Dashboard({ section }: { section: Section }) {
       <div><h1>{title}</h1><p>{subtitle}</p></div>
       {(section === "industries" || section === "states") && <Button asChild><Link href="/explore"><ArrowLeft size={16} /> Business directory</Link></Button>}
     </div>
-    {section === "explore" && <Directory />}
+    {section === "explore" && <DirectoryRoute />}
     {section === "settings" && <ApiSettings />}
     {(section === "industries" || section === "states") && <SampleBreakdown state={section === "states"} />}
   </>;

@@ -6,7 +6,8 @@ test("validates pagination and filter parameters", () => {
   const parse = (query: string) => parseQuery(new URLSearchParams(query));
   assert.equal(parse("offset=25&limit=25").offset, 25);
   assert.deepEqual(parse("field=state&value= Kerala ").filter, { field: "state", value: "Kerala" });
-  for (const query of ["offset=-1", "offset=9007199254740992", "limit=1000", "limit=50&limit=25", "field=state", "value=Kerala", "field=owner&value=A", "refresh=true", "sort=state"]) {
+  assert.deepEqual(parse("state=GUJARAT&district=SURAT").location, { state: "GUJARAT", district: "SURAT" });
+  for (const query of ["district=SURAT", "state=", "state=GUJARAT&district=", "state=GUJARAT&field=city&value=Surat", "offset=-1", "offset=9007199254740992", "limit=1000", "limit=50&limit=25", "field=state", "value=Kerala", "field=owner&value=A", "refresh=true", "sort=state"]) {
     assert.throws(() => parse(query));
   }
 });
@@ -121,7 +122,25 @@ test("keeps credentials server-side and only forwards verified field filters", a
     assert.equal("connectionCode" in asyncError && asyncError.connectionCode, "ECONNRESET");
     return true;
   });
+  process.env.DATA_GOV_RESOURCE_ID = "8b68ae56-84cf-4728-a0a6-1be11028dea7";
+  delete process.env.DATA_GOV_VERIFIED_FILTERS;
+  const locationCall = fetchMock.mock.callCount();
+  fetchMock.mock.mockImplementationOnce(async () => Response.json({
+    records: [{ EnterpriseName: "Baseline fixture", State: "ODISHA", District: "ANGUL" }], total: 500,
+  }), locationCall);
+  fetchMock.mock.mockImplementationOnce(async (url: URL) => {
+    assert.equal(url.searchParams.get("filters[State]"), "GUJARAT");
+    assert.equal(url.searchParams.get("filters[District]"), "SURAT");
+    assert.equal(url.searchParams.get("offset"), "25");
+    return Response.json({ records: [{ EnterpriseName: "Filtered fixture", State: "GUJARAT", District: "SURAT" }], total: 32 });
+  }, locationCall + 1);
+  const location = await readDataset(parseQuery(new URLSearchParams("state=GUJARAT&district=SURAT&offset=25")));
+  assert.equal(location.total, 32);
+  assert.deepEqual(location.filters, ["state", "district"]);
+  assert.equal(location.records[0].district, "SURAT");
+  process.env.DATA_GOV_RESOURCE_ID = "fixture-resource";
+  process.env.DATA_GOV_VERIFIED_FILTERS = "state_name";
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=200"))), { code: "rate_limited" });
   await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=300"))), { code: "rate_limited" });
-  assert.equal(fetchMock.mock.callCount(), 7);
+  assert.equal(fetchMock.mock.callCount(), 9);
 });

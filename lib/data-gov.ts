@@ -28,13 +28,13 @@ function connectionCode(error: unknown): string {
   return "UNKNOWN";
 }
 
-type Query = { offset: number; limit: number; refresh: boolean; filter?: { field: Field; value: string } };
+type Query = { offset: number; limit: number; refresh: boolean; filter?: { field: Field; value: string }; location?: { state: string; district?: string } };
 const limits = [1, 10, 25, 50, 100];
 const fieldNames = Object.keys(businessFields) as Field[];
 
 export function parseQuery(params: URLSearchParams): Query {
   const invalid = () => new UpstreamError("invalid_query", "Use a valid offset, page size, refresh flag and filter.", 400);
-  const allowed = new Set(["offset", "limit", "refresh", "field", "value"]);
+  const allowed = new Set(["offset", "limit", "refresh", "field", "value", "state", "district"]);
   for (const key of params.keys()) {
     if (!allowed.has(key) || params.getAll(key).length !== 1) throw invalid();
   }
@@ -43,13 +43,19 @@ export function parseQuery(params: URLSearchParams): Query {
   const refresh = params.get("refresh") ?? "0";
   const field = params.get("field");
   const value = params.get("value")?.trim();
+  const state = params.get("state")?.trim();
+  const district = params.get("district")?.trim();
+  const validFilterValue = (input: string | undefined) => input && input.length <= 150 && !/[\x00-\x1f]/.test(input);
   if (!/^\d+$/.test(offset) || !Number.isSafeInteger(Number(offset)) ||
       !/^\d+$/.test(limit) || !limits.includes(Number(limit)) || !/^[01]$/.test(refresh)) throw invalid();
   if ((field !== null || value !== undefined) &&
-      (!field || !fieldNames.includes(field as Field) || !value || value.length > 150 || /[\x00-\x1f]/.test(value))) throw invalid();
+      (!field || !fieldNames.includes(field as Field) || !validFilterValue(value))) throw invalid();
+  if ((state !== undefined || district !== undefined) &&
+      (!validFilterValue(state) || (district !== undefined && !validFilterValue(district)) || field !== null)) throw invalid();
   return {
     offset: Number(offset), limit: Number(limit), refresh: refresh === "1",
     filter: field && value ? { field: field as Field, value } : undefined,
+    location: state ? { state, district } : undefined,
   };
 }
 
@@ -143,7 +149,9 @@ function configuration() {
   }
   base.pathname = "/resource/" + resource;
   const verified = (process.env.DATA_GOV_VERIFIED_FILTERS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-  return { base, key, verified };
+  // The live State + District filter and pagination probe passed for this resource.
+  if (resource === "8b68ae56-84cf-4728-a0a6-1be11028dea7") verified.push("State", "District");
+  return { base, key, verified: [...new Set(verified)] };
 }
 
 type Result = ReturnType<typeof normalize>;
@@ -216,16 +224,28 @@ async function fetchPage({ base, key, verified }: ReturnType<typeof configuratio
 
 export async function readDataset(query: Query): Promise<Dataset> {
   const config = configuration();
-  let filterId: string | undefined;
   let sample: Result | undefined;
-  if (query.filter) {
+  const requested: Array<readonly [Field, string]> = [];
+  if (query.filter) requested.push([query.filter.field, query.filter.value]);
+  if (query.location) {
+    requested.push(["state", query.location.state]);
+    if (query.location.district) requested.push(["district", query.location.district]);
+  }
+  const upstreamFilters: Array<readonly [string, string]> = [];
+  if (requested.length) {
     sample = await fetchPage(config, { offset: 0, limit: 25, refresh: false });
-    filterId = sample.mapping[query.filter.field];
-    if (!filterId || !sample.filters.includes(query.filter.field)) {
-      throw new UpstreamError("unsupported_filter", "This dataset has not been verified to support that filter.", 400);
+    for (const [field, value] of requested) {
+      const id = sample.mapping[field];
+      if (!id || !sample.filters.includes(field)) {
+        throw new UpstreamError("unsupported_filter", "This dataset has not been verified to support that filter.", 400);
+      }
+      upstreamFilters.push([id, value]);
     }
   }
-  const result = await fetchPage(config, query, query.filter && filterId ? [[filterId, query.filter.value]] : []);
+  const result = await fetchPage(config, query, upstreamFilters);
+  if (query.location && result.records.some((record) => requested.some(([field, value]) =>
+    record[field]?.toLowerCase() !== value.toLowerCase()
+  ))) throw new UpstreamError("filter_mismatch", "Data.gov.in returned records outside the selected location.", 502);
   return {
     kind: result.kind === "unknown" && sample ? sample.kind : result.kind,
     columns: result.columns.length || !sample ? result.columns : sample.columns,
