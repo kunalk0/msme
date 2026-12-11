@@ -8,15 +8,17 @@ import { Button } from "./ui/button";
 
 type Catalog = {
   name: string; source: string; state: string; district: string; total: number;
+  districtId: string; districts: { id: string; label: string }[];
   activities: { code: string; description: string; rows: number }[];
 };
 type Page = { total: number; page: number; pageSize: number; columns: string[]; rows: string[][] };
 const format = new Intl.NumberFormat("en-IN");
 const labels: Record<string, string> = { Activities: "Business activity", RegistrationDate: "Registration date", EnterpriseName: "Enterprise name", CommunicationAddress: "Address", Pincode: "PIN code" };
 
-function useSaved<T>(url: string) {
+function useSaved<T>(url: string | null) {
   const [result, setResult] = useState<{ url: string; data?: T; error?: string }>();
   useEffect(() => {
+    if (!url) return;
     const controller = new AbortController();
     fetch(url, { signal: controller.signal }).then(async (response) => {
       const data = await response.json().catch(() => ({}));
@@ -32,10 +34,17 @@ function useSaved<T>(url: string) {
 
 export function SavedDashboard() {
   const [activity, setActivity] = useState("");
+  const [district, setDistrict] = useState("");
   const [page, setPage] = useState(1);
-  const catalog = useSaved<Catalog>("/api/saved-data");
-  const saved = useSaved<Page>(`/api/saved-data?page=${page}${activity ? "&activity=" + activity : ""}`);
+  const baseCatalog = useSaved<Catalog>("/api/saved-data");
+  const districtCatalog = useSaved<Catalog>(district ? "/api/saved-data?district=" + district : null);
+  const catalog = district ? districtCatalog : baseCatalog;
+  const query = new URLSearchParams({ page: String(page) });
+  if (district) query.set("district", district);
+  if (activity) query.set("activity", activity);
+  const saved = useSaved<Page>("/api/saved-data?" + query);
   const data = catalog?.data;
+  const districtOptions = data?.districts ?? baseCatalog?.data?.districts ?? [];
   const current = saved?.data;
   const selection = data?.activities.find((item) => item.code === activity);
   const error = catalog?.error ?? saved?.error;
@@ -50,7 +59,18 @@ export function SavedDashboard() {
     <section className="panel local-results saved-results">
       <div className="panel-heading"><div><h2>{data?.name ?? "UDYAM records"}</h2>
         <p>{data ? `${data.district}, ${data.state} · ${data.source}` : "Private snapshot"}</p>
-      </div>{current && <Button onClick={() => downloadCsv("nashik-saved-page.csv", current.columns, current.rows)}><Download size={16} /> Export page</Button>}</div>
+      </div>{current && <Button onClick={() => downloadCsv((data?.districtId ?? "district") + "-saved-page.csv", current.columns, current.rows)}><Download size={16} /> Export page</Button>}</div>
+      {districtOptions.length > 1 && <div className="filter-bar">
+        <label>District
+          <select value={district || baseCatalog?.data?.districtId || ""} onChange={(event) => {
+            setDistrict(event.target.value);
+            setActivity("");
+            setPage(1);
+          }}>
+            {districtOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>
+      </div>}
       {data && <>
         <dl className="local-stats" aria-live="polite">
           <div><dt>Rows in the snapshot</dt><dd>{format.format(data.total)}</dd></div>
@@ -66,7 +86,7 @@ export function SavedDashboard() {
               </option>)}
             </select>
           </label>
-          <p>Counts cover the whole Nashik file. A row can report more than one activity.</p>
+          <p>Counts cover the entire selected district file. A row can report more than one activity.</p>
         </div>
       </>}
       {!current && !error && <div className="table-skeleton" aria-label="Loading snapshot"><div className="skeleton" /></div>}

@@ -35,14 +35,16 @@ The build works without credentials. The API routes read credentials at runtime.
 
 ## Private Saved data
 
-Saved data is the default once configured. Live API remains available at `/live` and runs independently. The private Nashik snapshot is pinned to a commit in the separate `kunalk0/msme-private-data` repository. Its contents are fetched server-side on demand and never included in the website bundle.
+Saved data is the default once configured. Live API remains available at `/live` and runs independently. Saved district snapshots live on the private `data/nashik-index-v1` branch in `kunalk0/msme-private-data`. The server reads the branch head approximately once per minute and uses its immutable revision for the district catalog and chunks. The files are fetched on demand and never included in the website bundle.
 
 Set these **Production** environment variables in Vercel and redeploy:
 
 - `MSME_SAVED_GITHUB_TOKEN`: a fine-grained GitHub token restricted to `kunalk0/msme-private-data` with **Contents: Read-only**.
 - `MSME_SAVED_PASSWORD`: a unique password at least 20 characters long. Sign in with username `owner` and this password. Keep both values in Vercel and use HTTPS.
 
-Inspect the snapshot locally with `python3 scripts/build-saved-snapshot.py SOURCE.csv NEW_OUTPUT_DIRECTORY`. The builder preserves source rows and counts each row once per NIC code. A refreshed snapshot needs a separate reviewed data commit and an updated pinned revision in `lib/saved-data.ts`. Counts are source row counts, since the Nashik CSV has no stable enterprise ID.
+To add or refresh a district, publish a release in the private data repository with one complete Maharashtra UDYAM CSV per district. ZIPs containing CSV files are also supported. Upload the files before clicking Publish. The **Import district CSVs** GitHub Action validates the whole release, updates only the included district snapshots, and keeps the other districts selectable. For an existing release or a retry, run the workflow manually with its tag and turn off dry run when ready to update the data branch. No Vercel redeploy or new token is needed for subsequent imports.
+
+You can build a district snapshot locally with `python3 scripts/build-saved-snapshot.py SOURCE.csv NEW_OUTPUT_DIRECTORY`. The builder preserves source rows and counts each row once per NIC code. Counts are source row counts because these CSVs have no stable enterprise ID.
 
 ## Import a local file
 
