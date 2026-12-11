@@ -16,9 +16,11 @@ Open `http://localhost:3000`. Add your Data.gov.in key to `DATA_GOV_API_KEY` and
 
 ## Deploy with Vercel
 
-1. Import this repository into Vercel and select the **Next.js** preset.
+1. Import this repository into Vercel. The repository sets the **Next.js** framework preset in `vercel.json`. Use the repository root as the Root Directory and leave the Output Directory override off.
 2. Add `DATA_GOV_API_KEY` and `DATA_GOV_RESOURCE_ID` under Project Settings → Environment Variables for the desired deployment environments.
 3. Deploy or redeploy after saving the variables. Check **Settings → Test API connection** on the deployed site.
+
+If the deployment reports `STATIC_BUILD_NO_OUT_DIR` and looks for `public`, check that the project uses the **Next.js** preset and turn off any Output Directory override in **Settings → Build and Deployment**. Redeploy the latest commit on `main`.
 
 The build works without credentials. The API routes read credentials at runtime. Keep API credentials out of Git and browser code.
 
