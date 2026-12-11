@@ -10,7 +10,11 @@ import { Button } from "./ui/button";
 type Section = "overview" | "explore" | "industries" | "states" | "settings";
 type Result = { data?: Dataset; error?: ApiError; loading: boolean };
 const numberFormat = new Intl.NumberFormat("en-IN");
-const filters = ["state", "district", "industry", "classification"] as const;
+const filters = ["state", "district", "city", "industry", "classification"] as const;
+const locationParents: Partial<Record<Field, Field[]>> = {
+  district: ["state"],
+  city: ["state", "district"],
+};
 const descriptions = {
   explore: ["Explore MSMEs", "Browse India’s registered enterprises by name, location and activity."],
   industries: ["Industries", "Explore how enterprises are distributed across industries."],
@@ -205,6 +209,25 @@ function Directory() {
   const hasNext = data?.total == null ? data?.fetched === size : (page + 1) * size < data.total;
   const isDirectory = data?.kind === "directory";
   const clearPageFilters = () => { setSearch(""); setLocalFilters({}); };
+  function changeLocalFilter(field: Field, value: string) {
+    setLocalFilters((previous) => {
+      const updated = { ...previous, [field]: value };
+      for (const child of filters) {
+        if (locationParents[child]?.includes(field)) delete updated[child];
+      }
+      return updated;
+    });
+  }
+
+  function filterOptions(field: Field) {
+    const parents = locationParents[field] ?? [];
+    const eligible = records.filter((record) => parents.every((parent) =>
+      !localFilters[parent] || record[parent] === localFilters[parent]
+    ));
+    return [...new Set(eligible.flatMap((record) => record[field] ? [record[field]] : []))]
+      .sort((a, b) => a.localeCompare(b));
+  }
+
   function changePage(next: number) { setPage(next); setRefresh(undefined); clearPageFilters(); }
 
   return <>
@@ -233,9 +256,9 @@ function Directory() {
           <div className="filter-bar page-filters">
           {fields.includes("enterprise") && <label className="name-filter">Enterprise name <span><Search size={16} /><input placeholder="Search this page" value={search} onChange={(event) => setSearch(event.target.value)} /></span></label>}
           {filters.filter((field) => fields.includes(field)).map((field) => <label key={field}>{businessFields[field].label}
-            <select value={localFilters[field] ?? ""} onChange={(event) => setLocalFilters({ ...localFilters, [field]: event.target.value })}>
+            <select value={localFilters[field] ?? ""} onChange={(event) => changeLocalFilter(field, event.target.value)}>
               <option value="">All on this page</option>
-              {[...new Set(records.map((record) => record[field]).filter(Boolean))].sort().map((value) => <option key={value}>{value}</option>)}
+              {filterOptions(field).map((value) => <option key={value}>{value}</option>)}
             </select>
           </label>)}
           {(search || Object.values(localFilters).some(Boolean)) && <Button onClick={clearPageFilters}>Clear page filters</Button>}
