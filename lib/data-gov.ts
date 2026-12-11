@@ -299,6 +299,39 @@ export async function verifyLocationFilters() {
   };
 }
 
+export async function verifyActivityFilter() {
+  const config = configuration();
+  const query = { offset: 0, limit: 2, refresh: false };
+  const baseline = await fetchPage(config, query);
+  const { activity, state, district } = baseline.mapping;
+  const example = baseline.records.find((record) => record.activity && record.state && record.district);
+  if (!activity || !state || !district || !example?.activity || !example.state || !example.district) {
+    throw new UpstreamError("missing_activity_fields", "The sample did not provide an activity with a state and district.", 409);
+  }
+
+  const description = example.activity.split("\n")[0];
+  const byActivity = [activity, description] as const;
+  const byState = [state, example.state] as const;
+  const byDistrict = [district, example.district] as const;
+  const [national, stateSample, districtSample, stateMatches, districtMatches] = await Promise.all([
+    fetchPage(config, query, [byActivity]),
+    fetchPage(config, query, [byState]),
+    fetchPage(config, query, [byState, byDistrict]),
+    fetchPage(config, query, [byState, byActivity]),
+    fetchPage(config, query, [byState, byDistrict, byActivity]),
+  ]);
+  const passes = (page: Result, unfiltered: Result, matchesLocation: (record: Business) => boolean) =>
+    unfiltered.total !== null && page.total !== null && page.total > 0 && page.total < unfiltered.total &&
+    page.records.length > 0 && page.records.every((record) => matchesLocation(record) &&
+      Boolean(record.activity?.split("\n").includes(description)));
+  const checks = {
+    national: passes(national, baseline, () => true),
+    state: passes(stateMatches, stateSample, (record) => record.state === example.state),
+    district: passes(districtMatches, districtSample, (record) => record.state === example.state && record.district === example.district),
+  };
+  return { description, state: example.state, district: example.district, checks, verified: Object.values(checks).every(Boolean) };
+}
+
 export function apiError(error: unknown, includeConnectionCode = false) {
   const known = error instanceof UpstreamError ? error : new UpstreamError("unexpected", "The request could not be completed.", 500);
   return Response.json({

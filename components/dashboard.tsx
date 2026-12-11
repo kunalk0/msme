@@ -183,7 +183,7 @@ const stateNames = [
   "PUNJAB", "RAJASTHAN", "SIKKIM", "TAMIL NADU", "TELANGANA", "TRIPURA", "UTTAR PRADESH", "UTTARAKHAND", "WEST BENGAL",
 ];
 
-function LocationFilters({ state, district, records }: { state: string; district: string; records: Business[] }) {
+function LocationFilters({ state, district, records, path = "/explore" }: { state: string; district: string; records: Business[]; path?: "/explore" | "/industries" }) {
   const router = useRouter();
   const [draftState, setDraftState] = useState(state);
   const [draftDistrict, setDraftDistrict] = useState(district);
@@ -199,7 +199,7 @@ function LocationFilters({ state, district, records }: { state: string; district
     const next = new URLSearchParams();
     if (draftState.trim()) next.set("state", draftState.trim().toUpperCase());
     if (draftState.trim() && draftDistrict.trim()) next.set("district", draftDistrict.trim().toUpperCase());
-    router.push(next.size ? "/explore?" + next.toString() : "/explore");
+    router.push(next.size ? path + "?" + next.toString() : path);
   }}>
     <label>State across dataset
       <input list={stateList} maxLength={150} value={draftState} placeholder="Select or enter state" onChange={(event) => {
@@ -213,7 +213,7 @@ function LocationFilters({ state, district, records }: { state: string; district
       <datalist id={districtList}>{districts.map((value) => <option key={value} value={value} />)}</datalist>
     </label>
     <Button type="submit">Apply location</Button>
-    {state && <Button asChild><Link href="/explore">Clear location</Link></Button>}
+    {state && <Button asChild><Link href={path}>Clear location</Link></Button>}
     <p>District suggestions come from loaded records in the selected state. You can also enter an exact district name.</p>
   </form>;
 }
@@ -322,7 +322,7 @@ function Directory({ state, district }: { state: string; district: string }) {
           </div>
           <div className="results-caption">
             <p aria-live="polite">{numberFormat.format(matched.length)} of {numberFormat.format(records.length)} records shown on this page</p>
-            <p>Column sorting applies to this page.</p>
+            <p>Column sorting applies to this page. {fields.includes("activity") && <Link href={"/industries" + (state ? "?" + new URLSearchParams(district ? { state, district } : { state }) : "")}>View activity counts</Link>}</p>
           </div>
         </div>
       </>}
@@ -357,38 +357,66 @@ function Directory({ state, district }: { state: string; district: string }) {
   </>;
 }
 
-function SampleBreakdown({ state }: { state: boolean }) {
-  const { data, loading, error } = useDataset("/api/msme", 0);
+function SampleBreakdown({ byState, state = "", district = "" }: { byState: boolean; state?: string; district?: string }) {
+  const query = new URLSearchParams();
+  if (state) query.set("state", state);
+  if (state && district) query.set("district", district);
+  const { data, loading, error } = useDataset(query.size ? "/api/msme?" + query : "/api/msme", 0);
+  const [activity, setActivity] = useState("");
+  const records = data?.records ?? emptyRecords;
+  const useActivity = data?.columns.includes("activity");
+  const hasLocation = data?.filters.includes("state") && data.filters.includes("district");
   const counts = new Map<string, number>();
-  for (const record of data?.records ?? []) {
-    const values = fieldValues(record, state ? "state" : record.industry ? "industry" : "activity");
-    for (const value of new Set(values)) {
-      if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
-    }
+  for (const record of records) {
+    const values = fieldValues(record, byState ? "state" : useActivity ? "activity" : "industry");
+    for (const value of new Set(values)) counts.set(value, (counts.get(value) ?? 0) + 1);
   }
   const entries = [...counts].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
+  const displayed = activity ? entries.filter(([name]) => name === activity) : entries;
   const highest = entries[0]?.[1] ?? 1;
-  const Icon = state ? MapPin : BarChart3;
+  const Icon = byState ? MapPin : BarChart3;
+  const scope = district ? district + ", " + state : state || "India";
+  const locationQuery = query.size ? "?" + query.toString() : "";
   return <>
     {error && <ConnectionNotice error={error} />}
     <article className="panel sample-panel">
       <div className="panel-heading"><div>
-        <h2>{state ? "States in the first page" : "Activities and industries in the first page"}</h2>
-        <p>Dataset-wide totals are unavailable. {data ? `This view uses the first ${data.fetched} records.` : "This view uses the first page of records."}</p>
+        <h2>{byState ? "States in the first page" : "Business activity counts"}</h2>
+        <p>{byState ? "Dataset-wide state counts are unavailable." : scope + " · First page of results"}</p>
       </div><span className="destination-icon"><Icon size={20} /></span></div>
+      {!byState && hasLocation && <LocationFilters path="/industries" state={state} district={district} records={records} />}
+      {!byState && state && !hasLocation && !loading && <div className="filter-bar"><Button asChild><Link href="/industries">Clear location</Link></Button></div>}
+      {!byState && data && <dl className="activity-stats">
+        <div><dt>All business records in {scope}</dt><dd>{formatCount(data.total)}</dd></div>
+        <div><dt>Distinct {useActivity ? "activities" : "industries"} on this page</dt><dd>{numberFormat.format(counts.size)}</dd></div>
+        <div><dt>{activity ? "Businesses with the selected " + (useActivity ? "activity" : "industry") + " on this page" : "Business records on this page"}</dt>
+          <dd>{numberFormat.format(activity ? counts.get(activity) ?? 0 : records.length)}</dd></div>
+      </dl>}
+      {!byState && entries.length > 0 && <div className="filter-bar">
+        <label>{useActivity ? "Business activity" : "Industry"}
+          <select value={activity} onChange={(event) => setActivity(event.target.value)}>
+            <option value="">All on this page</option>
+            {[...counts.keys()].sort((a, b) => a.localeCompare(b)).map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <Button asChild><Link href={"/explore" + locationQuery}>Browse these records</Link></Button>
+        <p>Each business is counted once per activity. Dataset-wide totals for individual activities are unavailable.</p>
+      </div>}
       {loading ? <div className="table-skeleton" aria-label="Loading records"><div className="skeleton" /></div>
-        : entries.length ? <ul className="sample-bars">{entries.map(([name, value]) => <li key={name}>
+        : displayed.length ? <ul className="sample-bars">{displayed.map(([name, value]) => <li key={name}>
           <span>{name}</span><div aria-hidden="true"><i style={{ width: (value / highest) * 100 + "%" }} /></div><strong aria-label={`${value} enterprises`}>{value}</strong>
         </li>)}</ul> : <Empty icon={Icon} title="Data unavailable" detail="The first page does not contain records with this field." />}
     </article>
   </>;
 }
 
-function DirectoryRoute() {
+function LocationRoute({ view }: { view: "directory" | "activities" }) {
   const params = useSearchParams();
   const state = params.get("state") ?? "";
   const district = state ? params.get("district") ?? "" : "";
-  return <Directory key={JSON.stringify([state, district])} state={state} district={district} />;
+  const key = JSON.stringify([state, district]);
+  return view === "directory" ? <Directory key={key} state={state} district={district} />
+    : <SampleBreakdown key={key} byState={false} state={state} district={district} />;
 }
 
 export function Dashboard({ section }: { section: Section }) {
@@ -399,8 +427,9 @@ export function Dashboard({ section }: { section: Section }) {
       <div><h1>{title}</h1><p>{subtitle}</p></div>
       {(section === "industries" || section === "states") && <Button asChild><Link href="/explore"><ArrowLeft size={16} /> Business directory</Link></Button>}
     </div>
-    {section === "explore" && <DirectoryRoute />}
+    {section === "explore" && <LocationRoute view="directory" />}
     {section === "settings" && <ApiSettings />}
-    {(section === "industries" || section === "states") && <SampleBreakdown state={section === "states"} />}
+    {section === "industries" && <LocationRoute view="activities" />}
+    {section === "states" && <SampleBreakdown byState />}
   </>;
 }
