@@ -1,0 +1,45 @@
+# MSME Explorer
+
+MSME Explorer is a Next.js application for exploring public enterprise records supplied by the Government of India’s [Open Government Data Platform](https://www.data.gov.in/).
+
+## Run locally
+
+Use Node.js 22 or newer and npm.
+
+```sh
+npm ci
+cp .env.example .env.local
+npm run dev
+```
+
+Open `http://localhost:3000`. Add your Data.gov.in key to `DATA_GOV_API_KEY` and your specific API resource ID to `DATA_GOV_RESOURCE_ID` in `.env.local`. The optional `DATA_GOV_API_URL` defaults to `https://api.data.gov.in/resource`. Restart Next.js after editing your environment, then test the connection from Settings. Choose a resource that publishes individual enterprises to use the directory.
+
+## Deploy with Vercel
+
+1. Import this repository into Vercel and select the **Next.js** preset.
+2. Add `DATA_GOV_API_KEY` and `DATA_GOV_RESOURCE_ID` under Project Settings → Environment Variables for the desired deployment environments.
+3. Deploy or redeploy after saving the variables. Check **Settings → Test API connection** on the deployed site.
+
+The build works without credentials. The API routes read credentials at runtime. Keep API credentials out of Git and browser code.
+
+## Data and directory behavior
+
+- The directory reads one upstream page at a time. CSV export includes the fetched page before applying page-level search and filters.
+- Enterprise name search, sorting, and dropdowns apply to the current page. To enable a dataset-wide exact-match filter, first verify that a specific field ID works with the official `filters[field]` API on your resource, then add that exact ID to the optional comma-separated `DATA_GOV_VERIFIED_FILTERS` variable. The app checks the ID against the discovered business fields before forwarding it.
+- The directory detects enterprise-level resources using recognized enterprise name or Udyam registration fields. It exposes only supported public business fields, including explicitly named business address fields. A new dataset schema may require adjusting the aliases in `lib/schema.ts`. Settings lists the field IDs returned by the upstream resource.
+- The reported record total comes from the API. Dataset-wide classification, activity, industry and state totals need independently verified breakdowns and display **Data unavailable**. The Industries and States pages can chart counts from the first fetched page when the resource supplies the relevant fields.
+- `GET /api/msme` accepts `offset`, `limit`, `refresh`, and an optional `field` and `value` pair. `GET /api/health` returns connection and dataset metadata. Both routes return sanitized errors and avoid exposing upstream credentials.
+- The app uses a bounded, short-lived cache per server instance and combines concurrent identical requests. Serverless instances may each make their own upstream request.
+
+## Checks
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+The tests use synthetic API responses to verify integration behavior. No synthetic records are served by the application.
+
+For Codex Cloud, a live API test requires runtime credentials and network access to `api.data.gov.in`. On Vercel, configure the environment variables in the project settings.

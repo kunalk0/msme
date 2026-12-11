@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { apiError, normalize, parseQuery, readDataset } from "../lib/data-gov";
+
+test("validates pagination and filter parameters", () => {
+  const parse = (query: string) => parseQuery(new URLSearchParams(query));
+  assert.equal(parse("offset=25&limit=25").offset, 25);
+  assert.deepEqual(parse("field=state&value= Kerala ").filter, { field: "state", value: "Kerala" });
+  for (const query of ["offset=-1", "offset=9007199254740992", "limit=1000", "limit=50&limit=25", "field=state", "value=Kerala", "field=owner&value=A", "refresh=true", "sort=state"]) {
+    assert.throws(() => parse(query));
+  }
+});
+
+test("normalizes only supported public directory fields and preserves the reported total", () => {
+  const result = normalize({
+    title: "Directory example",
+    total: "123",
+    count: 1,
+    field: [{ id: "State Name" }, { id: "Registration Date" }],
+    records: [{ Enterprise_Name: "Example test row", "State Name": "Kerala", owner_phone: "test-private", business_address: "Upstream echoes test-key" }],
+  }, ["State Name"], "test-key");
+  assert.equal(result.kind, "directory");
+  assert.equal(result.total, 123);
+  assert.deepEqual(result.filters, ["state"]);
+  assert.deepEqual(result.records, [{ enterprise: "Example test row", state: "Kerala", address: "Upstream echoes [redacted]" }]);
+  assert.ok(result.columns.includes("date"));
+});
+
+test("recognizes aggregate resources and keeps missing totals unknown", () => {
+  const result = normalize({ records: [{ state: "Kerala", micro_enterprises: 10 }], count: 1 });
+  assert.equal(result.kind, "summary");
+  assert.equal(result.total, null);
+  assert.equal(result.fetched, 1);
+  assert.deepEqual(result.records, []);
+  assert.equal(normalize({ records: [], total: 0 }).kind, "unknown");
+  assert.throws(() => normalize({ records: null }));
+});
+
+test("keeps credentials server-side and only forwards verified field filters", async (context) => {
+  const previous = {
+    DATA_GOV_API_KEY: process.env.DATA_GOV_API_KEY,
+    DATA_GOV_RESOURCE_ID: process.env.DATA_GOV_RESOURCE_ID,
+    DATA_GOV_API_URL: process.env.DATA_GOV_API_URL,
+    DATA_GOV_VERIFIED_FILTERS: process.env.DATA_GOV_VERIFIED_FILTERS,
+  };
+  context.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  delete process.env.DATA_GOV_API_KEY;
+  await assert.rejects(readDataset(parseQuery(new URLSearchParams())), { code: "setup_required" });
+  process.env.DATA_GOV_API_KEY = "fixture-api-credential";
+  process.env.DATA_GOV_RESOURCE_ID = "fixture-resource";
+  process.env.DATA_GOV_API_URL = "https://api.data.gov.in/resource";
+  process.env.DATA_GOV_VERIFIED_FILTERS = "state_name";
+  const fetchMock = context.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.origin, "https://api.data.gov.in");
+    assert.equal(url.pathname, "/resource/fixture-resource");
+    assert.equal(url.searchParams.get("api-key"), "fixture-api-credential");
+    if (url.searchParams.get("offset") === "100") return new Response("fixture-api-credential", { status: 403 });
+    if (url.searchParams.get("offset") === "200") return new Response(null, { status: 429 });
+    if (url.searchParams.has("filters[state_name]")) {
+      assert.equal(url.searchParams.get("filters[state_name]"), "Kerala");
+      return Response.json({ records: [], total: 0 });
+    }
+    return Response.json({ records: [{ enterprise_name: "Fixture", state_name: "Kerala" }], total: 1 });
+  });
+  const query = parseQuery(new URLSearchParams("field=state&value=Kerala"));
+  const result = await readDataset(query);
+  assert.equal(result.kind, "directory");
+  assert.equal(result.total, 0);
+  assert.equal(JSON.stringify(result).includes("fixture-api-credential"), false);
+  await readDataset(query);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  await assert.rejects(readDataset(parseQuery(new URLSearchParams("field=enterprise&value=Fixture"))), { code: "unsupported_filter" });
+  try {
+    await readDataset(parseQuery(new URLSearchParams("offset=100")));
+    assert.fail("Expected upstream rejection");
+  } catch (error) {
+    const response = apiError(error);
+    assert.equal(response.status, 502);
+    assert.equal((await response.text()).includes("fixture-api-credential"), false);
+  }
+  await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=200"))), { code: "rate_limited" });
+  await assert.rejects(readDataset(parseQuery(new URLSearchParams("offset=300"))), { code: "rate_limited" });
+  assert.equal(fetchMock.mock.callCount(), 4);
+});

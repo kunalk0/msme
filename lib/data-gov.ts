@@ -1,0 +1,190 @@
+import { businessFields, type Business, type Dataset, type Field } from "./schema";
+
+class UpstreamError extends Error {
+  constructor(public code: string, message: string, public status: number) {
+    super(message);
+  }
+}
+
+type Query = { offset: number; limit: number; refresh: boolean; filter?: { field: Field; value: string } };
+const limits = [1, 10, 25, 50, 100];
+const fieldNames = Object.keys(businessFields) as Field[];
+
+export function parseQuery(params: URLSearchParams): Query {
+  const invalid = () => new UpstreamError("invalid_query", "Use a valid offset, page size, refresh flag and filter.", 400);
+  const allowed = new Set(["offset", "limit", "refresh", "field", "value"]);
+  for (const key of params.keys()) {
+    if (!allowed.has(key) || params.getAll(key).length !== 1) throw invalid();
+  }
+  const offset = params.get("offset") ?? "0";
+  const limit = params.get("limit") ?? "25";
+  const refresh = params.get("refresh") ?? "0";
+  const field = params.get("field");
+  const value = params.get("value")?.trim();
+  if (!/^\d+$/.test(offset) || !Number.isSafeInteger(Number(offset)) ||
+      !/^\d+$/.test(limit) || !limits.includes(Number(limit)) || !/^[01]$/.test(refresh)) throw invalid();
+  if ((field !== null || value !== undefined) &&
+      (!field || !fieldNames.includes(field as Field) || !value || value.length > 150 || /[\x00-\x1f]/.test(value))) throw invalid();
+  return {
+    offset: Number(offset), limit: Number(limit), refresh: refresh === "1",
+    filter: field && value ? { field: field as Field, value } : undefined,
+  };
+}
+
+type JsonObject = Record<string, unknown>;
+function object(value: unknown): JsonObject | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : null;
+}
+
+function normalizeField(id: string) {
+  return id.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+
+function count(value: unknown): number | null {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+export function normalize(payload: unknown, verified: string[] = [], secret = ""): Dataset & { mapping: Partial<Record<Field, string>> } {
+  const data = object(payload);
+  if (!data || !Array.isArray(data.records)) {
+    throw new UpstreamError("bad_response", "Data.gov.in returned an unexpected response.", 502);
+  }
+  const sanitize = (value: string) => secret ? value.replaceAll(secret, "[redacted]") : value;
+  const rows = data.records.map(object).filter((row): row is JsonObject => row !== null);
+  const declared = Array.isArray(data.field) ? data.field : Array.isArray(data.fields) ? data.fields : [];
+  const ids = [...new Set([
+    ...declared.map((item) => typeof item === "string" ? item : object(item)?.id),
+    ...rows.flatMap(Object.keys),
+  ].filter((id): id is string => typeof id === "string" && id.length <= 200))];
+  const mapping: Partial<Record<Field, string>> = {};
+  const columns = fieldNames.filter((field) => {
+    const aliases: readonly string[] = businessFields[field].aliases;
+    const id = ids.find((candidate) => aliases.includes(normalizeField(candidate)));
+    if (id === undefined) return false;
+    mapping[field] = id;
+    return true;
+  });
+  const kind = mapping.enterprise || mapping.registration ? "directory" : ids.length || rows.length ? "summary" : "unknown";
+  const records = kind === "directory" ? rows.map((row) => {
+    const record: Business = {};
+    for (const field of columns) {
+      const value = row[mapping[field]!];
+      if (typeof value === "string" || typeof value === "number") {
+        const text = sanitize(String(value)).trim();
+        if (text) record[field] = text;
+      }
+    }
+    return record;
+  }) : [];
+  return {
+    kind, title: typeof data.title === "string" ? sanitize(data.title) : null,
+    total: count(data.total), fields: ids.map(sanitize), columns: kind === "directory" ? columns : [],
+    filters: kind === "directory" ? columns.filter((field) => verified.includes(mapping[field]!)) : [],
+    records, fetched: data.records.length, lastSuccess: new Date().toISOString(), mapping,
+  };
+}
+
+function configuration() {
+  const key = process.env.DATA_GOV_API_KEY?.trim();
+  const resource = process.env.DATA_GOV_RESOURCE_ID?.trim();
+  if (!key || !resource) throw new UpstreamError("setup_required", "Add the server-side API key and resource ID to connect your dataset.", 503);
+  let base: URL;
+  try {
+    base = new URL(process.env.DATA_GOV_API_URL?.trim() || "https://api.data.gov.in/resource");
+  } catch {
+    throw new UpstreamError("invalid_config", "Set a valid Data.gov.in API URL and resource ID.", 503);
+  }
+  if (base.origin !== "https://api.data.gov.in" || !/^\/resource\/?$/.test(base.pathname) ||
+      base.username || base.password || base.search || base.hash || !/^[\w-]{1,100}$/.test(resource)) {
+    throw new UpstreamError("invalid_config", "Set a valid Data.gov.in API URL and resource ID.", 503);
+  }
+  base.pathname = "/resource/" + resource;
+  const verified = (process.env.DATA_GOV_VERIFIED_FILTERS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  return { base, key, verified };
+}
+
+type Result = ReturnType<typeof normalize>;
+const cache = new Map<string, { result: Result; time: number }>();
+const pending = new Map<string, Promise<Result>>();
+const ttl = 60_000;
+let retryAt = 0;
+
+async function fetchPage({ base, key, verified }: ReturnType<typeof configuration>, query: Query, filterId?: string): Promise<Result> {
+  const url = new URL(base);
+  url.search = new URLSearchParams({ format: "json", offset: String(query.offset), limit: String(query.limit) }).toString();
+  if (query.filter && filterId) url.searchParams.set("filters[" + filterId + "]", query.filter.value);
+  const cacheKey = JSON.stringify([url.href, verified]);
+  const hit = cache.get(cacheKey);
+  if (hit && Date.now() - hit.time < (query.refresh ? 8_000 : ttl)) return hit.result;
+  const active = pending.get(cacheKey);
+  if (active) return active;
+  if (Date.now() < retryAt) throw new UpstreamError("rate_limited", "Data.gov.in is rate limiting requests. Try again shortly.", 429);
+
+  const request = (async () => {
+    url.searchParams.set("api-key", key);
+    const signal = AbortSignal.timeout(8_000);
+    let result: Result;
+    try {
+      const response = await fetch(url, { cache: "no-store", redirect: "error", signal });
+      if (response.status === 429) {
+        const hint = response.headers.get("retry-after");
+        const delay = hint && /^\d+$/.test(hint) ? Number(hint) * 1000 : hint ? Date.parse(hint) - Date.now() : 0;
+        retryAt = Date.now() + Math.max(5_000, Math.min(300_000, delay || 30_000));
+        throw new UpstreamError("rate_limited", "Data.gov.in is rate limiting requests. Try again shortly.", 429);
+      }
+      if ([400, 401, 403, 404].includes(response.status)) {
+        throw new UpstreamError("access_error", "Data.gov.in rejected the request. Check the API key, resource ID and dataset access.", 502);
+      }
+      if (!response.ok) throw new UpstreamError("unavailable", "Data.gov.in is temporarily unavailable.", 502);
+      const payload: unknown = await response.json();
+      const body = object(payload);
+      if (body && !Array.isArray(body.records) && /invalid.*(?:api.?key|credential)|unauthori[sz]ed|access denied/i.test(String(body.message ?? ""))) {
+        throw new UpstreamError("access_error", "Data.gov.in rejected the request. Check the API key and dataset access.", 502);
+      }
+      result = normalize(payload, verified, key);
+    } catch (error) {
+      if (error instanceof UpstreamError) throw error;
+      if (signal.aborted) throw new UpstreamError("timeout", "Data.gov.in took too long to respond. Try again shortly.", 504);
+      throw new UpstreamError("unavailable", "Could not read a response from Data.gov.in. Check connectivity and try again.", 502);
+    }
+    cache.delete(cacheKey);
+    if (cache.size >= 80) cache.delete(cache.keys().next().value!);
+    cache.set(cacheKey, { result, time: Date.now() });
+    return result;
+  })();
+  pending.set(cacheKey, request);
+  try {
+    return await request;
+  } finally {
+    pending.delete(cacheKey);
+  }
+}
+
+export async function readDataset(query: Query): Promise<Dataset> {
+  const config = configuration();
+  let filterId: string | undefined;
+  let sample: Result | undefined;
+  if (query.filter) {
+    sample = await fetchPage(config, { offset: 0, limit: 25, refresh: false });
+    filterId = sample.mapping[query.filter.field];
+    if (!filterId || !sample.filters.includes(query.filter.field)) {
+      throw new UpstreamError("unsupported_filter", "This dataset has not been verified to support that filter.", 400);
+    }
+  }
+  const result = await fetchPage(config, query, filterId);
+  return {
+    kind: result.kind === "unknown" && sample ? sample.kind : result.kind,
+    columns: result.columns.length || !sample ? result.columns : sample.columns,
+    filters: sample?.filters ?? result.filters,
+    title: result.title ?? sample?.title ?? null,
+    total: result.total, fields: result.fields.length || !sample ? result.fields : sample.fields,
+    records: result.records, fetched: result.fetched, lastSuccess: result.lastSuccess,
+  };
+}
+
+export function apiError(error: unknown) {
+  const known = error instanceof UpstreamError ? error : new UpstreamError("unexpected", "The request could not be completed.", 500);
+  return Response.json({ code: known.code, error: known.message }, { status: known.status, headers: { "Cache-Control": "no-store" } });
+}
