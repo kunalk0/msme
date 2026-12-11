@@ -68,6 +68,24 @@ function count(value: unknown): number | null {
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
 
+function activityText(value: unknown): string {
+  let entries = value;
+  if (typeof value === "string") {
+    if (!value.trimStart().startsWith("[")) return value;
+    try {
+      entries = JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }
+  if (!Array.isArray(entries)) return "";
+  const descriptions = entries.flatMap((entry) => {
+    const description = typeof entry === "string" ? entry : object(entry)?.Description;
+    return typeof description === "string" && description.trim() ? [description.trim()] : [];
+  });
+  return [...new Set(descriptions)].join("\n");
+}
+
 export function normalize(payload: unknown, verified: string[] = [], secret = ""): Dataset & { mapping: Partial<Record<Field, string>> } {
   const data = object(payload);
   if (!data || !Array.isArray(data.records)) {
@@ -93,9 +111,10 @@ export function normalize(payload: unknown, verified: string[] = [], secret = ""
     const record: Business = {};
     for (const field of columns) {
       const value = row[mapping[field]!];
-      if (typeof value === "string" || typeof value === "number") {
-        const text = sanitize(String(value)).trim();
-        if (text) record[field] = text;
+      const raw = field === "activity" ? activityText(value) : value;
+      if (typeof raw === "string" || typeof raw === "number") {
+        const text = sanitize(String(raw)).trim();
+        if (text) record[field] = field === "pin" ? text.replace(/^(\d{6})\.0+$/, "$1") : text;
       }
     }
     return record;

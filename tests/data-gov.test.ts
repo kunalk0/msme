@@ -34,15 +34,18 @@ test("recognizes the published UDYAM directory fields", () => {
     field: fields.map((id) => ({ id })),
     records: [{
       EnterpriseName: "Fixture enterprise", CommunicationAddress: "Fixture business address",
-      Activities: "Manufacturing", State: "Kerala", District: "Fixture district",
-      Pincode: 123456, RegistrationDate: "2026-01-01", LG_ST_Code: 32, LG_DT_Code: 100,
+      Activities: JSON.stringify([
+        { NIC5DigitId: "71200", Description: "Technical testing and analysis" },
+        { NIC5DigitId: "81100", Description: "Combined facilities support activities" },
+      ]), State: "Kerala", District: "Fixture district",
+      Pincode: "123456.0", RegistrationDate: "2026-01-01", LG_ST_Code: 32, LG_DT_Code: 100,
     }],
   });
   assert.equal(result.kind, "directory");
   assert.equal(result.total, 46881155);
   assert.deepEqual(result.columns, ["enterprise", "activity", "state", "district", "address", "pin", "date"]);
   assert.deepEqual(result.records, [{
-    enterprise: "Fixture enterprise", activity: "Manufacturing", state: "Kerala",
+    enterprise: "Fixture enterprise", activity: "Technical testing and analysis\nCombined facilities support activities", state: "Kerala",
     district: "Fixture district", address: "Fixture business address", pin: "123456", date: "2026-01-01",
   }]);
 });

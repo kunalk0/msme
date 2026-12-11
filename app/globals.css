@@ -163,3 +163,5 @@ code { font-size: 12px; background: var(--raised); padding: 2px 5px; border-radi
 .sample-bars li > div { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
 .sample-bars i { display: block; height: 100%; background: var(--accent-text); border-radius: inherit; }
 .sample-bars strong { text-align: right; }
+.more-activities { color: var(--muted); display: block; margin-top: 3px; }
+.profile-activities { white-space: pre-line; line-height: 1.65; }

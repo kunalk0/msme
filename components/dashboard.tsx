@@ -132,7 +132,7 @@ function BusinessProfile({ record, close }: { record: Business; close: () => voi
         <Button variant="icon" aria-label="Close profile" onClick={() => dialog.current?.close()}><X size={19} /></Button>
       </div>
       <dl className="settings-details">{(Object.keys(businessFields) as Field[]).filter((field) => record[field]).map((field) =>
-        <div key={field}><dt>{businessFields[field].label}</dt><dd>{record[field]}</dd></div>
+        <div key={field}><dt>{businessFields[field].label}</dt><dd className={field === "activity" ? "profile-activities" : undefined}>{record[field]}</dd></div>
       )}</dl>
     </div>
   </dialog>;
@@ -183,6 +183,10 @@ function Directory() {
     accessorKey: field, header: businessFields[field].label, cell: ({ row, getValue }) => {
       const value = getValue<string>();
       const identity = fields.includes("enterprise") ? "enterprise" : "registration";
+      if (field === "activity" && value) {
+        const [first, ...rest] = value.split("\n");
+        return <>{first}{rest.length > 0 && <small className="more-activities"> +{rest.length} more</small>}</>;
+      }
       return field === identity ? <button className="record-link" onClick={() => setProfile(row.original)}>{value ?? row.original.registration ?? "View profile"}</button> : value || "—";
     },
   })), [fields]);
