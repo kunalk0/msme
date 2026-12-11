@@ -152,10 +152,10 @@ const pending = new Map<string, Promise<Result>>();
 const ttl = 60_000;
 let retryAt = 0;
 
-async function fetchPage({ base, key, verified }: ReturnType<typeof configuration>, query: Query, filterId?: string): Promise<Result> {
+async function fetchPage({ base, key, verified }: ReturnType<typeof configuration>, query: Query, upstreamFilters: ReadonlyArray<readonly [string, string]> = []): Promise<Result> {
   const url = new URL(base);
   url.search = new URLSearchParams({ format: "json", offset: String(query.offset), limit: String(query.limit) }).toString();
-  if (query.filter && filterId) url.searchParams.set("filters[" + filterId + "]", query.filter.value);
+  for (const [id, value] of upstreamFilters) url.searchParams.set("filters[" + id + "]", value);
   const cacheKey = JSON.stringify([url.href, verified]);
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.time < (query.refresh ? 8_000 : ttl)) return hit.result;
@@ -225,7 +225,7 @@ export async function readDataset(query: Query): Promise<Dataset> {
       throw new UpstreamError("unsupported_filter", "This dataset has not been verified to support that filter.", 400);
     }
   }
-  const result = await fetchPage(config, query, filterId);
+  const result = await fetchPage(config, query, query.filter && filterId ? [[filterId, query.filter.value]] : []);
   return {
     kind: result.kind === "unknown" && sample ? sample.kind : result.kind,
     columns: result.columns.length || !sample ? result.columns : sample.columns,
@@ -233,6 +233,49 @@ export async function readDataset(query: Query): Promise<Dataset> {
     title: result.title ?? sample?.title ?? null,
     total: result.total, fields: result.fields.length || !sample ? result.fields : sample.fields,
     records: result.records, fetched: result.fetched, lastSuccess: result.lastSuccess,
+  };
+}
+
+export async function verifyLocationFilters() {
+  const config = configuration();
+  const query = { offset: 0, limit: 2, refresh: false };
+  const baseline = await fetchPage(config, query);
+  const { state, district } = baseline.mapping;
+  if (baseline.kind !== "directory" || !state || !district) {
+    throw new UpstreamError("missing_location_fields", "The dataset did not provide a state and district field.", 409);
+  }
+  const example = baseline.records.find((record) => record.state && record.district);
+  if (!example?.state || !example.district) {
+    throw new UpstreamError("missing_location_values", "The sample did not contain an enterprise with both a state and district.", 409);
+  }
+  const stateValue = example.state;
+  const districtValue = example.district;
+  const stateFilter = [state, stateValue] as const;
+  const districtFilter = [district, districtValue] as const;
+  const both = [stateFilter, districtFilter];
+  const [byState, byDistrict, combined, next] = await Promise.all([
+    fetchPage(config, query, [stateFilter]),
+    fetchPage(config, query, [districtFilter]),
+    fetchPage(config, query, both),
+    fetchPage(config, { ...query, offset: query.limit }, both),
+  ]);
+  const matchesState = (record: Business) => record.state === stateValue;
+  const matchesDistrict = (record: Business) => record.district === districtValue;
+  const passes = (page: Result, matches: (record: Business) => boolean) =>
+    baseline.total !== null && page.total !== null && page.total > 0 && page.total < baseline.total &&
+    page.records.length > 0 && page.records.every(matches);
+  const matchesBoth = (record: Business) => matchesState(record) && matchesDistrict(record);
+  const statePassed = passes(byState, matchesState);
+  const districtPassed = passes(byDistrict, matchesDistrict);
+  const combinedPassed = passes(combined, matchesBoth) && combined.total! <= Math.min(byState.total ?? 0, byDistrict.total ?? 0);
+  const paginationPassed = combinedPassed && combined.total! > query.limit && next.total === combined.total &&
+    next.records.length > 0 && next.records.every(matchesBoth) &&
+    JSON.stringify(next.records) !== JSON.stringify(combined.records);
+  return {
+    fields: { state, district }, values: { state: stateValue, district: districtValue },
+    totals: { unfiltered: baseline.total, state: byState.total, district: byDistrict.total, combined: combined.total, nextPage: next.total },
+    checks: { state: statePassed, district: districtPassed, combined: combinedPassed, pagination: paginationPassed },
+    verified: statePassed && districtPassed && combinedPassed && paginationPassed,
   };
 }
 
