@@ -265,8 +265,3 @@ body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
   .dataset-metrics dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .table-scroll tr > :first-child { min-width: 125px; max-width: 150px; }
 }
-.activity-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 12px; padding: 14px 19px; border-top: 1px solid var(--line); }
-.activity-stats > div { background: var(--raised); border-radius: 9px; padding: 10px 12px; }
-.activity-stats dt { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.activity-stats dd { margin: 4px 0 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.results-caption a { color: var(--accent-text); text-decoration: underline; }
