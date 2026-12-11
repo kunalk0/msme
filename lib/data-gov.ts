@@ -127,7 +127,10 @@ async function fetchPage({ base, key, verified }: ReturnType<typeof configuratio
     const signal = AbortSignal.timeout(8_000);
     let result: Result;
     try {
-      const response = await fetch(url, { cache: "no-store", redirect: "error", signal });
+      const response = await fetch(url, { cache: "no-store", redirect: "manual", signal });
+      if (response.status >= 300 && response.status < 400) {
+        throw new UpstreamError("upstream_redirect", "Data.gov.in redirected the API request. Check that the resource’s API endpoint is active.", 502);
+      }
       if (response.status === 429) {
         const hint = response.headers.get("retry-after");
         const delay = hint && /^\d+$/.test(hint) ? Number(hint) * 1000 : hint ? Date.parse(hint) - Date.now() : 0;
@@ -138,7 +141,13 @@ async function fetchPage({ base, key, verified }: ReturnType<typeof configuratio
         throw new UpstreamError("access_error", "Data.gov.in rejected the request. Check the API key, resource ID and dataset access.", 502);
       }
       if (!response.ok) throw new UpstreamError("unavailable", "Data.gov.in is temporarily unavailable.", 502);
-      const payload: unknown = await response.json();
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new UpstreamError("bad_response", "Data.gov.in returned a response that was not valid JSON.", 502);
+      }
       const body = object(payload);
       if (body && !Array.isArray(body.records) && /invalid.*(?:api.?key|credential)|unauthori[sz]ed|access denied/i.test(String(body.message ?? ""))) {
         throw new UpstreamError("access_error", "Data.gov.in rejected the request. Check the API key and dataset access.", 502);
@@ -147,7 +156,10 @@ async function fetchPage({ base, key, verified }: ReturnType<typeof configuratio
     } catch (error) {
       if (error instanceof UpstreamError) throw error;
       if (signal.aborted) throw new UpstreamError("timeout", "Data.gov.in took too long to respond. Try again shortly.", 504);
-      throw new UpstreamError("unavailable", "Could not read a response from Data.gov.in. Check connectivity and try again.", 502);
+      const causeCode = object(error instanceof Error ? error.cause : null)?.code;
+      const code = typeof causeCode === "string" && /^[A-Z][A-Z0-9_]{1,49}$/.test(causeCode) ? causeCode : "UNKNOWN";
+      console.warn("Data.gov.in request failed", { code });
+      throw new UpstreamError("upstream_connection_failed", "The deployment could not complete the connection to Data.gov.in. Check the Vercel runtime logs for a connection error code.", 502);
     }
     cache.delete(cacheKey);
     if (cache.size >= 80) cache.delete(cache.keys().next().value!);
