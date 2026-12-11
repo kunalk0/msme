@@ -11,7 +11,7 @@ import { Button } from "./ui/button";
 type Section = "overview" | "explore" | "industries" | "states" | "settings";
 type Result = { data?: Dataset; error?: ApiError; loading: boolean };
 const numberFormat = new Intl.NumberFormat("en-IN");
-const filters = ["state", "district", "city", "industry", "classification"] as const;
+const filters = ["state", "district", "city", "activity", "industry", "classification"] as const;
 const locationParents: Partial<Record<Field, Field[]>> = {
   district: ["state"],
   city: ["state", "district"],
@@ -22,6 +22,12 @@ const descriptions = {
   states: ["States", "Explore the geographic distribution of registered enterprises."],
   settings: ["Settings", "Manage your connection to the Government of India open data platform."],
 } as const;
+
+function fieldValues(record: Business, field: Field): string[] {
+  const value = record[field];
+  if (!value) return [];
+  return field === "activity" ? value.split("\n") : [value];
+}
 
 function formatCount(value: number | null | undefined) {
   return value == null ? "Data unavailable" : numberFormat.format(value);
@@ -237,14 +243,14 @@ function Directory({ state, district }: { state: string; district: string }) {
   const fields = data?.columns ?? emptyFields;
   const matched = useMemo(() => records.filter((record) =>
     (!fields.includes("enterprise") || (record.enterprise ?? "").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) &&
-    filters.every((field) => !fields.includes(field) || !localFilters[field] || record[field] === localFilters[field])
+    filters.every((field) => !fields.includes(field) || !localFilters[field] || fieldValues(record, field).some((value) => value === localFilters[field]))
   ), [records, fields, search, localFilters]);
   const columns = useMemo<ColumnDef<Business>[]>(() => fields.map((field) => ({
     accessorKey: field, header: businessFields[field].label, cell: ({ row, getValue }) => {
       const value = getValue<string>();
       const identity = fields.includes("enterprise") ? "enterprise" : "registration";
       if (field === "activity" && value) {
-        const [first, ...rest] = value.split("\n");
+        const [first, ...rest] = fieldValues(row.original, field);
         return <>{first}{rest.length > 0 && <small className="more-activities"> +{rest.length} more</small>}</>;
       }
       return field === identity ? <button className="record-link" onClick={() => setProfile(row.original)}>{value ?? row.original.registration ?? "View profile"}</button> : value || "—";
@@ -273,7 +279,7 @@ function Directory({ state, district }: { state: string; district: string }) {
     const eligible = records.filter((record) => parents.every((parent) =>
       !localFilters[parent] || record[parent] === localFilters[parent]
     ));
-    return [...new Set(eligible.flatMap((record) => record[field] ? [record[field]] : []))]
+    return [...new Set(eligible.flatMap((record) => fieldValues(record, field)))]
       .sort((a, b) => a.localeCompare(b));
   }
 
@@ -355,7 +361,7 @@ function SampleBreakdown({ state }: { state: boolean }) {
   const { data, loading, error } = useDataset("/api/msme", 0);
   const counts = new Map<string, number>();
   for (const record of data?.records ?? []) {
-    const values = state ? [record.state] : record.industry ? [record.industry] : record.activity?.split("\n") ?? [];
+    const values = fieldValues(record, state ? "state" : record.industry ? "industry" : "activity");
     for (const value of new Set(values)) {
       if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
     }
