@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { activityText } from "./record-fields";
+import { isSavedSector, savedSectors, type SavedSector } from "./saved-sectors";
 
 type Part = { path: string; rows: number; sha256: string };
 type Index = { rows: number; parts: Part[] };
@@ -8,6 +9,7 @@ type Catalog = {
   name: string; source: string; state: string; district: string; columns: string[];
   total: number; coverage: Record<string, number>; parts: Part[];
   activities: Record<string, Index & { description: string }>;
+  sectors?: Partial<Record<SavedSector, Index>>;
 };
 
 const repository = "kunalk0/msme-private-data";
@@ -99,18 +101,23 @@ export async function readSavedCatalog(district = "") {
     name: data.name, source: data.source, state: data.state, district: data.district,
     districtId: selection.id, districts: snapshots.map(({ id, label }) => ({ id, label })),
     total: data.total, pageSize, activityCoverage: data.coverage,
+    sectors: (Object.keys(savedSectors) as SavedSector[]).flatMap((sector) => {
+      const entry = data.sectors?.[sector];
+      return entry ? [{ sector, rows: entry.rows }] : [];
+    }),
     activities: Object.entries(data.activities).map(([code, entry]) => ({ code, description: entry.description, rows: entry.rows })),
   };
 }
 
-export async function readSavedPage(page: number, code: string, district = "") {
+export async function readSavedPage(page: number, code: string, district = "", sector = "") {
   const { data, revision, selection } = await catalog(district);
-  const index = code ? data.activities[code] : { rows: data.total, parts: data.parts };
-  if (!index) throw new SavedDataError("That activity is unavailable in the snapshot.", 404);
+  const index = sector ? (isSavedSector(sector) ? data.sectors?.[sector] : undefined) :
+    code ? data.activities[code] : { rows: data.total, parts: data.parts };
+  if (!index) throw new SavedDataError("That activity or sector is unavailable in the snapshot.", 404);
   const offset = (page - 1) * pageSize;
   if (offset >= index.rows) throw new SavedDataError("That page is outside the snapshot.", 404);
   const part = index.parts[Math.floor(offset / 1000)];
-  if (!part || !/^(?:rows|nic-\d{5})-\d{4,}\.json\.gz$/.test(part.path)) {
+  if (!part || !/^(?:rows|nic-\d{5}|sector-(?:manufacturing|services|trading))-\d{4,}\.json\.gz$/.test(part.path)) {
     throw new SavedDataError("The snapshot index is incomplete.", 502);
   }
   const buffer = await asset(selection.path + "/" + part.path, revision);

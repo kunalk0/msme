@@ -14,6 +14,7 @@ test("selects saved districts and fetches their catalog and chunks at the same r
   const revision = "a".repeat(40);
   const chunk = gzipSync(JSON.stringify([["Example", "Fixture activity", "422001.0", "2026-01-01", "Fixture address"]]));
   const part = { path: "rows-0001.json.gz", rows: 1, sha256: createHash("sha256").update(chunk).digest("hex") };
+  const sectorPart = { ...part, path: "sector-services-0001.json.gz" };
   const districts = [
     { id: "nashik", label: "Nashik", path: "nashik-snapshot" },
     { id: "aurangabad", label: "Aurangabad", path: "districts/aurangabad" },
@@ -26,14 +27,19 @@ test("selects saved districts and fetches their catalog and chunks at the same r
     if (url.pathname.endsWith("/districts/aurangabad/catalog.json")) return file(Buffer.from(JSON.stringify({
       name: "Aurangabad fixture", source: "fixture", state: "MAHARASHTRA", district: "Aurangabad",
       columns: ["EnterpriseName", "Activities", "Pincode", "RegistrationDate", "CommunicationAddress"],
-      total: 1, coverage: {}, parts: [part], activities: {},
+      total: 1, coverage: {}, parts: [part], activities: {}, sectors: { services: { rows: 1, parts: [sectorPart] } },
     })));
-    assert.ok(url.pathname.endsWith("/districts/aurangabad/rows-0001.json.gz"));
+    assert.match(url.pathname, /\/districts\/aurangabad\/(?:rows|sector-services)-0001\.json\.gz$/);
     return file(chunk);
   });
   const catalog = await readSavedCatalog("aurangabad");
   assert.equal(catalog.districtId, "aurangabad");
   assert.deepEqual(catalog.districts.map((district) => district.id), ["nashik", "aurangabad"]);
   assert.deepEqual((await readSavedPage(1, "", "aurangabad")).rows[0], ["Example", "Fixture activity", "422001", "2026-01-01", "Fixture address"]);
+  assert.deepEqual(catalog.sectors, [{ sector: "services", rows: 1 }]);
+  const filtered = await readSavedPage(1, "", "aurangabad", "services");
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.rows[0][0], "Example");
+  await assert.rejects(readSavedPage(1, "", "aurangabad", "manufacturing"), { status: 404 });
   await assert.rejects(readSavedCatalog("missing"), { status: 404 });
 });

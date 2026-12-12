@@ -36,16 +36,63 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+def write_chunk(output, prefix, number, batch):
+    payload = gzip.compress(encoded(batch), mtime=0)
+    path = f"{prefix}-{number:04d}.json.gz"
+    if len(payload) > MAX_ASSET_BYTES:
+        raise ValueError("A compressed chunk exceeds the GitHub Contents API limit.")
+    (output / path).write_bytes(payload)
+    return {"path": path, "rows": len(batch), "sha256": hashlib.sha256(payload).hexdigest()}
+
+
 def write_chunks(output, prefix, rows):
     parts = []
     while batch := list(islice(rows, CHUNK_ROWS)):
-        payload = gzip.compress(encoded(batch), mtime=0)
-        path = f"{prefix}-{len(parts) + 1:04d}.json.gz"
-        if len(payload) > MAX_ASSET_BYTES:
-            raise ValueError("A compressed chunk exceeds the GitHub Contents API limit.")
-        (output / path).write_bytes(payload)
-        parts.append({"path": path, "rows": len(batch), "sha256": hashlib.sha256(payload).hexdigest()})
+        parts.append(write_chunk(output, prefix, len(parts) + 1, batch))
     return parts
+
+
+SECTOR_RANGES = {
+    "manufacturing": (10, 33),
+    "services": (49, 99),
+    "trading": (45, 47),
+}
+
+
+def write_sectors(output, rows):
+    sectors = {key: {"rows": 0, "parts": []} for key in SECTOR_RANGES}
+    buffers = {key: [] for key in sectors}
+
+    def flush(key):
+        batch = buffers[key]
+        if batch:
+            entry = sectors[key]
+            entry["parts"].append(write_chunk(output, f"sector-{key}", len(entry["parts"]) + 1, batch))
+            entry["rows"] += len(batch)
+            batch.clear()
+
+    for row in rows:
+        try:
+            activities = json.loads(row[8]) if row[8].strip() else []
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(activities, list):
+            continue
+        divisions = set()
+        for activity in activities:
+            if not isinstance(activity, dict):
+                continue
+            code = str(activity.get("NIC5DigitId", "")).strip()
+            if re.fullmatch(r"[0-9]{5}", code):
+                divisions.add(int(code[:2]))
+        for key, (lower, upper) in SECTOR_RANGES.items():
+            if any(lower <= division <= upper for division in divisions):
+                buffers[key].append(row)
+                if len(buffers[key]) == CHUNK_ROWS:
+                    flush(key)
+    for key in sectors:
+        flush(key)
+    return sectors
 
 
 def build(source, output, source_label="district-source"):
@@ -105,10 +152,12 @@ def build(source, output, source_label="district-source"):
                 raise ValueError(f"Activity count mismatch: {code}")
             label = descriptions[code].most_common(1)[0][0] if descriptions[code] else code
             activities[code] = {"description": label, "rows": count, "parts": activity_parts}
+        sector_rows = db.execute("SELECT payload FROM records ORDER BY id")
+        sectors = write_sectors(output, (json.loads(payload) for (payload,) in sector_rows))
     catalog = {
         "name": f"{district[1]} UDYAM snapshot", "source": source_label, "state": "MAHARASHTRA", "district": district[1],
         "columns": COLUMNS, "total": total, "coverage": dict(coverage),
-        "parts": parts, "activities": activities,
+        "parts": parts, "activities": activities, "sectors": sectors,
     }
     catalog_bytes = encoded(catalog)
     if len(catalog_bytes) > MAX_ASSET_BYTES:

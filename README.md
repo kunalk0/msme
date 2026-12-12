@@ -46,6 +46,8 @@ To add or refresh a district, publish a release in the private data repository w
 
 You can build a district snapshot locally with `python3 scripts/build-saved-snapshot.py SOURCE.csv NEW_OUTPUT_DIRECTORY`. The builder preserves source rows and counts each row once per NIC code. Counts are source row counts because these CSVs have no stable enterprise ID.
 
+Saved data also counts and filters sectors across the selected district using reported NIC divisions. The groups are Manufacturing (10–33), Services (49–99), and Trading & motor vehicle repair (45–47). Each row counts once per matching sector, and a row may count in multiple sectors. These groups derive from activities rather than an official primary sector field.
+
 ## Import a local file
 
 Open **Local data** and choose a CSV, TSV, Excel (.xlsx), or JSON file. Use the first nonempty row for column headers in spreadsheets and delimited files. Excel imports the first sheet. JSON accepts an array of objects or a Data.gov.in-style object with a `records` array. The limit is 20 MB, 100,000 data rows, and 160 columns.

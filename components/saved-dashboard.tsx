@@ -4,10 +4,12 @@ import { ArrowRight, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { downloadCsv } from "@/lib/csv";
+import { savedSectors, type SavedSector } from "@/lib/saved-sectors";
 import { Button } from "./ui/button";
 
 type Catalog = {
   name: string; source: string; state: string; district: string; total: number;
+  sectors: { sector: SavedSector; rows: number }[];
   districtId: string; districts: { id: string; label: string }[];
   activities: { code: string; description: string; rows: number }[];
 };
@@ -34,6 +36,7 @@ function useSaved<T>(url: string | null) {
 
 export function SavedDashboard() {
   const [activity, setActivity] = useState("");
+  const [sector, setSector] = useState<SavedSector | "">("");
   const [district, setDistrict] = useState("");
   const [page, setPage] = useState(1);
   const baseCatalog = useSaved<Catalog>("/api/saved-data");
@@ -42,6 +45,7 @@ export function SavedDashboard() {
   const query = new URLSearchParams({ page: String(page) });
   if (district) query.set("district", district);
   if (activity) query.set("activity", activity);
+  if (sector) query.set("sector", sector);
   const saved = useSaved<Page>("/api/saved-data?" + query);
   const data = catalog?.data;
   const districtOptions = data?.districts ?? baseCatalog?.data?.districts ?? [];
@@ -65,6 +69,7 @@ export function SavedDashboard() {
           <select value={district || baseCatalog?.data?.districtId || ""} onChange={(event) => {
             setDistrict(event.target.value);
             setActivity("");
+            setSector("");
             setPage(1);
           }}>
             {districtOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -77,9 +82,25 @@ export function SavedDashboard() {
           <div><dt>Distinct NIC activities</dt><dd>{format.format(data.activities.length)}</dd></div>
           {selection && <div><dt>Rows with selected activity</dt><dd>{format.format(selection.rows)}</dd></div>}
         </dl>
+        {data.sectors?.length > 0 && <div className="filter-bar saved-sector-filter">
+          <fieldset>
+            <legend>NIC sector across snapshot</legend>
+            <div className="saved-sector-options">
+              {data.sectors.map((item) => <Button key={item.sector} type="button" aria-pressed={sector === item.sector}
+                disabled={!item.rows} onClick={() => {
+                  setSector(sector === item.sector ? "" : item.sector);
+                  setActivity("");
+                  setPage(1);
+                }}>
+                <span>{savedSectors[item.sector]}</span><strong>{format.format(item.rows)}</strong>
+              </Button>)}
+            </div>
+          </fieldset>
+          <p>A row can count in multiple sectors. Select a sector or a specific NIC activity to filter the records.</p>
+        </div>}
         <div className="filter-bar">
           <label>Business activity across snapshot
-            <select value={activity} onChange={(event) => { setActivity(event.target.value); setPage(1); }}>
+            <select value={activity} onChange={(event) => { setActivity(event.target.value); setSector(""); setPage(1); }}>
               <option value="">All activities</option>
               {data.activities.map((item) => <option key={item.code} value={item.code}>
                 {item.code} · {item.description} ({format.format(item.rows)})
