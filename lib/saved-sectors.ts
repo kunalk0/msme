@@ -1,7 +1,7 @@
 export const savedSectors = {
   manufacturing: "Manufacturing",
   services: "Services",
-  trading: "Trading & motor vehicle repair",
+  trading: "Trading",
 } as const;
 
 export type SavedSector = keyof typeof savedSectors;
